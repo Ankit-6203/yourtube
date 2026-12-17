@@ -1,0 +1,32 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+backend/node_modules/
+frontend/node_modules/
+
+# Build files
+dist/
+build/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+
+# Uploaded files
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Secrets
+*.pem
+*.key
+
+# Editor
+.vscode/
+
