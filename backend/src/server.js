@@ -15,6 +15,7 @@ const adminCommentRoutes = require("./routes/adminCommentRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const downloadRoutes = require("./routes/downloadRoutes");
+const paymentRoutes = require("./routes/paymentRoutes");
 
 // Database connection
 const db = require("./config/db");
@@ -41,7 +42,13 @@ app.use(
   })
 );
 
-// Parse JSON requests
+// Preserve the original body for Razorpay webhook signature verification.
+app.use(
+  "/api/payments/webhook",
+  express.raw({ type: "application/json" })
+);
+
+// Parse normal JSON requests
 app.use(express.json());
 
 // API routes
@@ -54,6 +61,7 @@ app.use("/api/admin/comments", adminCommentRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/downloads", downloadRoutes);
+app.use("/api/payments", paymentRoutes);
 
 // Backend welcome route
 app.get("/", (req, res) => {

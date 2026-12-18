@@ -571,6 +571,13 @@ function AdminDashboard() {
               >
                 Upload Video
               </button>
+
+              <button
+                onClick={() => navigate("/admin/payments")}
+                style={styles.manageButton}
+              >
+                Manage Payments
+              </button>
             </div>
           </div>
         </>

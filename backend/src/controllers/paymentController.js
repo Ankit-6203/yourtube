@@ -1,0 +1,592 @@
+const Razorpay = require("razorpay");
+const crypto = require("crypto");
+const db = require("../config/db");
+
+const getRazorpay = () => {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+
+  if (!keyId || !keySecret) {
+    throw new Error("Razorpay API credentials are not configured.");
+  }
+
+  return new Razorpay({
+    key_id: keyId,
+    key_secret: keySecret
+  });
+};
+
+const safeCompare = (received, expected) => {
+  const receivedBuffer = Buffer.from(received || "");
+  const expectedBuffer = Buffer.from(expected || "");
+
+  return (
+    receivedBuffer.length === expectedBuffer.length &&
+    crypto.timingSafeEqual(receivedBuffer, expectedBuffer)
+  );
+};
+
+// Create Razorpay order
+exports.createOrder = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const planId = Number(req.body.planId);
+
+    if (!Number.isSafeInteger(planId) || planId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid subscription plan."
+      });
+    }
+
+    const [plans] = await db.execute(
+      `SELECT id, name, price, duration_days
+       FROM plans
+       WHERE id = ?`,
+      [planId]
+    );
+
+    if (!plans.length) {
+      return res.status(404).json({
+        success: false,
+        message: "Subscription plan not found."
+      });
+    }
+
+    const plan = plans[0];
+    const amount = Number(plan.price);
+    const durationDays = Number(plan.duration_days);
+
+    if (
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      !Number.isInteger(durationDays) ||
+      durationDays <= 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "This plan cannot be purchased through online payment."
+      });
+    }
+
+    const amountPaise = Math.round(amount * 100);
+
+    if (!Number.isSafeInteger(amountPaise)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid plan amount."
+      });
+    }
+
+    const razorpay = getRazorpay();
+
+    const order = await razorpay.orders.create({
+      amount: amountPaise,
+      currency: "INR",
+      receipt: `yt_${userId}_${Date.now()}`,
+      notes: {
+        user_id: String(userId),
+        plan_id: String(plan.id),
+        plan_name: plan.name
+      }
+    });
+
+    // Validate the order returned by Razorpay before saving it.
+    if (
+      !order?.id ||
+      Number(order.amount) !== amountPaise ||
+      order.currency !== "INR"
+    ) {
+      throw new Error("Razorpay returned an invalid order response.");
+    }
+
+    await db.execute(
+      `INSERT INTO payments
+       (user_id, plan_id, order_id, amount, currency, status)
+       VALUES (?, ?, ?, ?, 'INR', 'created')`,
+      [userId, plan.id, order.id, amount.toFixed(2)]
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: "Payment order created.",
+      order: {
+        id: order.id,
+        amount: order.amount,
+        currency: order.currency
+      },
+      keyId: process.env.RAZORPAY_KEY_ID,
+      plan: {
+        id: plan.id,
+        name: plan.name,
+        amount
+      }
+    });
+
+  } catch (error) {
+    console.error("Create payment order error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to create payment order."
+    });
+  }
+};
+
+// Complete a payment and activate subscription exactly once
+const completePayment = async ({
+  orderId,
+  paymentId,
+  amountPaise,
+  currency,
+  userId = null
+}) => {
+  const connection = await db.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const [payments] = await connection.execute(
+      `SELECT *
+       FROM payments
+       WHERE order_id = ?
+       FOR UPDATE`,
+      [orderId]
+    );
+
+    if (!payments.length) {
+      throw new Error("Payment order not found.");
+    }
+
+    const payment = payments[0];
+
+    if (userId && String(payment.user_id) !== String(userId)) {
+      throw new Error("Payment does not belong to this user.");
+    }
+
+    if (
+      Number(amountPaise) !== Math.round(Number(payment.amount) * 100) ||
+      currency !== payment.currency
+    ) {
+      throw new Error("Payment amount or currency mismatch.");
+    }
+
+    if (payment.status === "success") {
+      if (payment.payment_id !== paymentId) {
+        throw new Error("Payment order was already completed.");
+      }
+
+      await connection.commit();
+
+      return {
+        alreadyCompleted: true,
+        subscriptionId: payment.subscription_id
+      };
+    }
+
+    if (payment.status !== "created") {
+      throw new Error("Payment is not eligible for activation.");
+    }
+
+    // Lock the user row to serialize simultaneous purchases.
+    await connection.execute(
+      "SELECT id FROM users WHERE id = ? FOR UPDATE",
+      [payment.user_id]
+    );
+
+    const [plans] = await connection.execute(
+      `SELECT id, name, duration_days
+       FROM plans
+       WHERE id = ?`,
+      [payment.plan_id]
+    );
+
+    if (!plans.length || Number(plans[0].duration_days) <= 0) {
+      throw new Error("Purchased subscription plan is invalid.");
+    }
+
+    const durationDays = Number(plans[0].duration_days);
+
+    // Replace existing active subscriptions only after verified payment.
+    await connection.execute(
+      `UPDATE subscriptions
+       SET status = 'cancelled'
+       WHERE user_id = ?
+         AND status = 'active'`,
+      [payment.user_id]
+    );
+
+    const [subscriptionResult] = await connection.execute(
+      `INSERT INTO subscriptions
+       (user_id, plan_id, start_date, end_date, status, auto_renew)
+       VALUES (
+         ?, ?,
+         NOW(),
+         DATE_ADD(NOW(), INTERVAL ? DAY),
+         'active',
+         0
+       )`,
+      [payment.user_id, payment.plan_id, durationDays]
+    );
+
+    await connection.execute(
+      `UPDATE payments
+       SET payment_id = ?,
+           subscription_id = ?,
+           status = 'success',
+           failure_reason = NULL
+       WHERE id = ?`,
+      [paymentId, subscriptionResult.insertId, payment.id]
+    );
+
+    await connection.commit();
+
+    return {
+      alreadyCompleted: false,
+      subscriptionId: subscriptionResult.insertId
+    };
+
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+
+  } finally {
+    connection.release();
+  }
+};
+
+// Record a failed payment attempt without closing the order.
+// A customer may retry the same Razorpay order.
+const recordPaymentFailure = async ({
+  orderId,
+  paymentId,
+  errorCode,
+  errorDescription,
+  errorReason
+}) => {
+  const connection = await db.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const [payments] = await connection.execute(
+      `SELECT id, status
+       FROM payments
+       WHERE order_id = ?
+       FOR UPDATE`,
+      [orderId]
+    );
+
+    if (!payments.length) {
+      throw new Error("Payment order not found for failed attempt.");
+    }
+
+    const payment = payments[0];
+
+    // Never overwrite an already successful payment.
+    if (payment.status === "created") {
+      const failureDetails = JSON.stringify({
+        payment_id: paymentId || null,
+        error_code: errorCode || null,
+        error_description: errorDescription || null,
+        error_reason: errorReason || null
+      }).slice(0, 4000);
+
+      await connection.execute(
+        `UPDATE payments
+         SET failure_reason = ?
+         WHERE id = ?
+           AND status = 'created'`,
+        [failureDetails, payment.id]
+      );
+    }
+
+    await connection.commit();
+
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+
+  } finally {
+    connection.release();
+  }
+};
+
+
+// Get authenticated user's payment history
+exports.getPaymentHistory = async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const search = (req.query.search || "").trim();
+    const status = (req.query.status || "").trim().toLowerCase();
+
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const offset = (page - 1) * limit;
+
+    const allowedStatuses = ["created", "success", "failed", "refunded"];
+
+    if (status && !allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid payment status filter."
+      });
+    }
+
+    const conditions = ["p.user_id = ?"];
+    const values = [userId];
+
+    if (status) {
+      conditions.push("p.status = ?");
+      values.push(status);
+    }
+
+    if (search) {
+      conditions.push(`(
+        p.payment_id LIKE ?
+        OR p.order_id LIKE ?
+        OR pl.name LIKE ?
+      )`);
+
+      const searchValue = `%${search}%`;
+      values.push(searchValue, searchValue, searchValue);
+    }
+
+    const whereClause = conditions.join(" AND ");
+
+    const [countRows] = await db.execute(
+      `SELECT COUNT(*) AS total
+       FROM payments p
+       LEFT JOIN plans pl ON pl.id = p.plan_id
+       WHERE ${whereClause}`,
+      values
+    );
+
+    const [payments] = await db.execute(
+      `SELECT
+         p.id,
+         p.order_id,
+         p.payment_id,
+         p.amount,
+         p.currency,
+         p.status,
+         p.failure_reason,
+         p.created_at,
+         p.updated_at,
+         p.subscription_id,
+         pl.name AS plan_name,
+         s.start_date AS subscription_start,
+         s.end_date AS subscription_end
+       FROM payments p
+       LEFT JOIN plans pl ON pl.id = p.plan_id
+       LEFT JOIN subscriptions s ON s.id = p.subscription_id
+       WHERE ${whereClause}
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT ? OFFSET ?`,
+      [...values, limit, offset]
+    );
+
+    const total = Number(countRows[0]?.total) || 0;
+
+    return res.json({
+      success: true,
+      payments,
+      count: payments.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit)
+    });
+
+  } catch (error) {
+    console.error("User payment history error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load payment history."
+    });
+  }
+};
+
+// Verify Razorpay Checkout payment
+exports.verifyPayment = async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    const {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature
+    } = req.body;
+
+    if (
+      typeof razorpay_order_id !== "string" ||
+      !razorpay_order_id.trim() ||
+      typeof razorpay_payment_id !== "string" ||
+      !razorpay_payment_id.trim() ||
+      typeof razorpay_signature !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(razorpay_signature)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Incomplete payment verification details."
+      });
+    }
+
+    const keySecret = process.env.RAZORPAY_KEY_SECRET;
+
+    if (!keySecret) {
+      throw new Error("Razorpay secret is not configured.");
+    }
+
+    const expectedSignature = crypto
+      .createHmac("sha256", keySecret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest("hex");
+
+    if (!safeCompare(razorpay_signature, expectedSignature)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid payment signature."
+      });
+    }
+
+    const razorpay = getRazorpay();
+
+    const paymentDetails = await razorpay.payments.fetch(
+      razorpay_payment_id
+    );
+
+    if (
+      paymentDetails.order_id !== razorpay_order_id ||
+      paymentDetails.status !== "captured"
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Payment has not been captured yet."
+      });
+    }
+
+    const result = await completePayment({
+      orderId: razorpay_order_id,
+      paymentId: razorpay_payment_id,
+      amountPaise: paymentDetails.amount,
+      currency: paymentDetails.currency,
+      userId
+    });
+
+    return res.json({
+      success: true,
+      message: result.alreadyCompleted
+        ? "Payment was already verified."
+        : "Payment verified and subscription activated.",
+      subscriptionId: result.subscriptionId
+    });
+
+  } catch (error) {
+    console.error("Payment verification error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to verify payment."
+    });
+  }
+};
+
+// Razorpay webhook
+exports.handleWebhook = async (req, res) => {
+  try {
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+
+    if (!webhookSecret) {
+      return res.status(500).json({
+        success: false,
+        message: "Webhook secret is not configured."
+      });
+    }
+
+    if (!Buffer.isBuffer(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid webhook request body."
+      });
+    }
+
+    const receivedSignature = req.headers["x-razorpay-signature"];
+
+    if (
+      typeof receivedSignature !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(receivedSignature)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid webhook signature format."
+      });
+    }
+
+    const expectedSignature = crypto
+      .createHmac("sha256", webhookSecret)
+      .update(req.body)
+      .digest("hex");
+
+    if (!safeCompare(receivedSignature, expectedSignature)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid webhook signature."
+      });
+    }
+
+    const event = JSON.parse(req.body.toString("utf8"));
+
+    if (
+      event.event === "payment.captured" ||
+      event.event === "payment.failed"
+    ) {
+      const paymentDetails = event.payload?.payment?.entity;
+
+      if (!paymentDetails?.order_id || !paymentDetails?.id) {
+        return res.status(400).json({
+          success: false,
+          message: "Incomplete payment event."
+        });
+      }
+
+      if (event.event === "payment.captured") {
+        if (paymentDetails.status !== "captured") {
+          return res.status(400).json({
+            success: false,
+            message: "Payment capture status is invalid."
+          });
+        }
+
+        await completePayment({
+          orderId: paymentDetails.order_id,
+          paymentId: paymentDetails.id,
+          amountPaise: paymentDetails.amount,
+          currency: paymentDetails.currency
+        });
+      } else {
+        await recordPaymentFailure({
+          orderId: paymentDetails.order_id,
+          paymentId: paymentDetails.id,
+          errorCode: paymentDetails.error_code,
+          errorDescription: paymentDetails.error_description,
+          errorReason: paymentDetails.error_reason
+        });
+      }
+    }
+
+    return res.json({
+      success: true,
+      received: true
+    });
+
+  } catch (error) {
+    console.error("Razorpay webhook error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Webhook processing failed."
+    });
+  }
+};

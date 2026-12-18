@@ -28,11 +28,13 @@ import VideoPlayer from "./pages/VideoPlayer";
 import Plans from "./pages/Plans";
 import WatchHistory from "./pages/WatchHistory";
 import DownloadHistory from "./pages/DownloadHistory";
+import PaymentHistory from "./pages/PaymentHistory";
 import AdminDashboard from "./pages/AdminDashboard";
 import AdminUsers from "./pages/AdminUsers";
 import AdminActivity from "./pages/AdminActivity";
 import AdminComments from "./pages/AdminComments";
 import AdminAuditLogs from "./pages/AdminAuditLogs";
+import AdminPayments from "./pages/AdminPayments";
 
 
 import api from "./services/api";
@@ -447,6 +449,7 @@ function App() {
       <Route path="/admin/activity" element={<AdminRoute><AdminActivity /></AdminRoute>} />
       <Route path="/admin/comments" element={<AdminRoute><AdminComments /></AdminRoute>} />
       <Route path="/admin/audit-logs" element={<AdminRoute><AdminAuditLogs /></AdminRoute>} />
+          <Route path="/admin/payments" element={<AdminRoute><AdminPayments /></AdminRoute>} />
 
       <Route path="/videos" element={<Videos />} />
       <Route path="/videos/:id" element={<VideoPlayer />} />
@@ -454,6 +457,7 @@ function App() {
       <Route path="/plans" element={<Plans />} />
       <Route path="/watch-history" element={<WatchHistory />} />
       <Route path="/download-history" element={<DownloadHistory />} />
+          <Route path="/payment-history" element={<PaymentHistory />} />
 
       {/* Redirect unknown URLs to homepage */}
       <Route

@@ -1126,4 +1126,114 @@ router.get("/video-analytics", async (req, res) => {
   }
 });
 
+
+// ======================================
+// ADMIN PAYMENT HISTORY
+// ======================================
+router.get("/payments", async (req, res) => {
+  try {
+    const search = (req.query.search || "").trim();
+    const status = (req.query.status || "").trim().toLowerCase();
+
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const offset = (page - 1) * limit;
+
+    const allowedStatuses = ["created", "success", "failed", "refunded"];
+
+    if (status && !allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid payment status filter."
+      });
+    }
+
+    const conditions = [];
+    const values = [];
+
+    if (status) {
+      conditions.push("p.status = ?");
+      values.push(status);
+    }
+
+    if (search) {
+      conditions.push(`(
+        u.username LIKE ?
+        OR u.email LIKE ?
+        OR p.payment_id LIKE ?
+        OR p.order_id LIKE ?
+        OR pl.name LIKE ?
+      )`);
+
+      const searchValue = `%${search}%`;
+      values.push(
+        searchValue,
+        searchValue,
+        searchValue,
+        searchValue,
+        searchValue
+      );
+    }
+
+    const whereClause = conditions.length
+      ? `WHERE ${conditions.join(" AND ")}`
+      : "";
+
+    const [countRows] = await db.execute(
+      `SELECT COUNT(*) AS total
+       FROM payments p
+       LEFT JOIN users u ON u.id = p.user_id
+       LEFT JOIN plans pl ON pl.id = p.plan_id
+       ${whereClause}`,
+      values
+    );
+
+    const [payments] = await db.execute(
+      `SELECT
+         p.id,
+         p.user_id,
+         u.username,
+         u.email,
+         p.plan_id,
+         pl.name AS plan_name,
+         p.subscription_id,
+         p.order_id,
+         p.payment_id,
+         p.amount,
+         p.currency,
+         p.status,
+         p.failure_reason,
+         p.created_at,
+         p.updated_at
+       FROM payments p
+       LEFT JOIN users u ON u.id = p.user_id
+       LEFT JOIN plans pl ON pl.id = p.plan_id
+       ${whereClause}
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT ? OFFSET ?`,
+      [...values, limit, offset]
+    );
+
+    const total = Number(countRows[0]?.total) || 0;
+
+    return res.json({
+      success: true,
+      payments,
+      count: payments.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit)
+    });
+
+  } catch (error) {
+    console.error("Admin payment history error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load payment records."
+    });
+  }
+});
+
 module.exports = router;

@@ -6,7 +6,8 @@ import {
   Settings,
   UserCircle,
   LogOut,
-  LayoutDashboard
+  LayoutDashboard,
+  CreditCard
 } from "lucide-react";
 import api from "../services/api";
 
@@ -70,6 +71,10 @@ function Dashboard() {
 
           <Link to="/settings" className="flex gap-3 items-center text-slate-600 dark:text-slate-200">
             <Settings /> Settings
+          </Link>
+
+          <Link to="/payment-history" className="flex gap-3 items-center text-slate-600 dark:text-slate-200">
+            <CreditCard /> Payment History
           </Link>
         </nav>
 
