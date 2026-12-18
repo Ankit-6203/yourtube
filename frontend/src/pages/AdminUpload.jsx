@@ -3,6 +3,16 @@
 import { useEffect, useState } from "react";
 import api from "../services/api";
 
+const MAX_VIDEO_SIZE = 500 * 1024 * 1024;
+
+const ALLOWED_VIDEO_TYPES = [
+  "video/mp4",
+  "video/webm",
+  "video/quicktime"
+];
+
+const ALLOWED_VIDEO_EXTENSIONS = [".mp4", ".webm", ".mov"];
+
 function AdminUpload() {
   const [categories, setCategories] = useState([]);
   const [videoFile, setVideoFile] = useState(null);
@@ -41,10 +51,34 @@ function AdminUpload() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    if (loading) return;
+
     setMessage("");
-console.log("Video file state:", videoFile);
     if (!videoFile) {
       setMessage("Please select a video file.");
+      return;
+    }
+
+    const extension = videoFile.name
+      .slice(videoFile.name.lastIndexOf("."))
+      .toLowerCase();
+
+    if (!ALLOWED_VIDEO_EXTENSIONS.includes(extension)) {
+      setMessage("Only MP4, WebM, and MOV video files are allowed.");
+      return;
+    }
+
+    if (
+      videoFile.type &&
+      !ALLOWED_VIDEO_TYPES.includes(videoFile.type)
+    ) {
+      setMessage("Unsupported video file format.");
+      return;
+    }
+
+    if (videoFile.size > MAX_VIDEO_SIZE) {
+      setMessage("Video file size must not exceed 500 MB.");
       return;
     }
 
@@ -169,29 +203,56 @@ console.log("Video file state:", videoFile);
             </label>
 
             <input
-  type="file"
-  name="video"
-  accept="video/*"
-  onChange={(e) => {
-    const selectedFile = e.target.files[0];
+              type="file"
+              name="video"
+              accept=".mp4,.webm,.mov,video/mp4,video/webm,video/quicktime"
+              disabled={loading}
+              onChange={(e) => {
+                const selectedFile = e.target.files?.[0] || null;
+                setMessage("");
 
-    console.log("Selected file:", selectedFile);
+                if (!selectedFile) {
+                  setVideoFile(null);
+                  return;
+                }
 
-    setVideoFile(selectedFile || null);
-  }}
-/>
+                const extension = selectedFile.name
+                  .slice(selectedFile.name.lastIndexOf("."))
+                  .toLowerCase();
 
-<p className="mt-2 text-sm text-green-600">
-  {videoFile
-    ? `Selected video: ${videoFile.name}`
-    : "No video selected"}
-</p>
+                if (!ALLOWED_VIDEO_EXTENSIONS.includes(extension)) {
+                  setVideoFile(null);
+                  setMessage("Only MP4, WebM, and MOV video files are allowed.");
+                  e.target.value = "";
+                  return;
+                }
 
-            {videoFile && (
-              <p className="mt-2 text-sm text-green-600">
-                Selected video: {videoFile.name}
-              </p>
-            )}
+                if (
+                  selectedFile.type &&
+                  !ALLOWED_VIDEO_TYPES.includes(selectedFile.type)
+                ) {
+                  setVideoFile(null);
+                  setMessage("Unsupported video file format.");
+                  e.target.value = "";
+                  return;
+                }
+
+                if (selectedFile.size > MAX_VIDEO_SIZE) {
+                  setVideoFile(null);
+                  setMessage("Video file size must not exceed 500 MB.");
+                  e.target.value = "";
+                  return;
+                }
+
+                setVideoFile(selectedFile);
+              }}
+            />
+
+            <p className="mt-2 text-sm text-green-600">
+              {videoFile
+                ? `Selected: ${videoFile.name} (${(videoFile.size / (1024 * 1024)).toFixed(2)} MB)`
+                : "No video selected. Maximum size: 500 MB."}
+            </p>
           </div>
 
           <select
@@ -216,7 +277,7 @@ console.log("Video file state:", videoFile);
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || !videoFile}
             className="w-full bg-blue-600 text-white p-3 rounded-lg disabled:opacity-50"
           >
             {loading ? "Uploading..." : "Upload Video"}

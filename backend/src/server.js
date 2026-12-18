@@ -14,6 +14,7 @@ const commentRoutes = require("./routes/commentRoutes");
 const adminCommentRoutes = require("./routes/adminCommentRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
+const downloadRoutes = require("./routes/downloadRoutes");
 
 // Database connection
 const db = require("./config/db");
@@ -52,6 +53,7 @@ app.use("/api/comments", commentRoutes);
 app.use("/api/admin/comments", adminCommentRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/downloads", downloadRoutes);
 
 // Backend welcome route
 app.get("/", (req, res) => {

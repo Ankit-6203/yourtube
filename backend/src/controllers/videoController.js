@@ -1,6 +1,22 @@
 
 const db = require("../config/db");
 
+// Convert download permission safely from form or JSON values.
+const parseDownloadable = (value) => {
+  if (value === true || value === 1) return 1;
+  if (value === false || value === 0) return 0;
+
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+
+    if (normalized === "true" || normalized === "1") return 1;
+    if (normalized === "false" || normalized === "0") return 0;
+  }
+
+  return null;
+};
+
+
 // ADMIN: Create a video
 exports.createVideo = async (req, res) => {
   try {
@@ -12,13 +28,25 @@ exports.createVideo = async (req, res) => {
       duration_seconds,
       category_id,
       is_downloadable,
-      status
+      status,
+      access_level
     } = req.body;
 
     if (!title || !video_url || !category_id) {
       return res.status(400).json({
         success: false,
         message: "Title, video URL and category are required."
+      });
+    }
+
+    const downloadable = is_downloadable === undefined
+      ? 0
+      : parseDownloadable(is_downloadable);
+
+    if (downloadable === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid download permission value."
       });
     }
 
@@ -69,7 +97,7 @@ exports.createVideo = async (req, res) => {
         duration,
         categoryId,
         req.user.id,
-        is_downloadable ? 1 : 0,
+        downloadable,
         videoStatus
       ]
     );
@@ -174,12 +202,63 @@ exports.updateVideo = async (req, res) => {
       status
     } = req.body;
 
+    const downloadable = is_downloadable === undefined
+      ? null
+      : parseDownloadable(is_downloadable);
+
+    if (downloadable === null && is_downloadable !== undefined) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid download permission value."
+      });
+    }
+
     const allowedStatuses = ["draft", "published", "archived"];
+    const allowedAccessLevels = ["Free", "Bronze", "Silver", "Gold"];
 
     if (status && !allowedStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
         message: "Invalid video status."
+      });
+    }
+
+    if (
+      access_level !== undefined &&
+      !allowedAccessLevels.includes(access_level)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid video access level."
+      });
+    }
+
+    if (title !== undefined && !title.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Video title cannot be empty."
+      });
+    }
+
+    if (
+      duration_seconds !== undefined &&
+      (!Number.isInteger(Number(duration_seconds)) ||
+       Number(duration_seconds) < 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid video duration."
+      });
+    }
+
+    if (
+      category_id !== undefined &&
+      (!Number.isInteger(Number(category_id)) ||
+       Number(category_id) <= 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid category."
       });
     }
 
@@ -218,7 +297,8 @@ exports.updateVideo = async (req, res) => {
         duration_seconds = COALESCE(?, duration_seconds),
         category_id = COALESCE(?, category_id),
         is_downloadable = COALESCE(?, is_downloadable),
-        status = COALESCE(?, status)
+        status = COALESCE(?, status),
+        access_level = COALESCE(?, access_level)
        WHERE id = ?`,
       [
         title?.trim() || null,
@@ -227,8 +307,9 @@ exports.updateVideo = async (req, res) => {
         thumbnail_url ?? null,
         duration_seconds === undefined ? null : Number(duration_seconds),
         category_id === undefined ? null : Number(category_id),
-        is_downloadable === undefined ? null : (is_downloadable ? 1 : 0),
+        downloadable,
         status ?? null,
+        access_level ?? null,
         videoId
       ]
     );
@@ -368,6 +449,17 @@ exports.uploadVideo = async (req, res) => {
       });
     }
 
+    const downloadable = is_downloadable === undefined
+      ? 0
+      : parseDownloadable(is_downloadable);
+
+    if (downloadable === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid download permission value."
+      });
+    }
+
     const duration = Number(duration_seconds);
     const categoryId = Number(category_id);
 
@@ -416,7 +508,7 @@ exports.uploadVideo = async (req, res) => {
         duration,
         categoryId,
         req.user.id,
-        is_downloadable === "true" ? 1 : 0,
+        downloadable,
         videoStatus
       ]
     );

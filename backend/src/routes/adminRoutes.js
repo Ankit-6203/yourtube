@@ -5,6 +5,7 @@ const router = express.Router();
 const verifyToken = require("../middleware/authMiddleware");
 const adminMiddleware = require("../middleware/adminMiddleware");
 const db = require("../config/db");
+const logAdminAction = require("../utils/adminAuditLogger");
 
 // All admin routes require authentication and admin role
 router.use(verifyToken, adminMiddleware);
@@ -36,17 +37,106 @@ router.get("/stats", async (req, res) => {
       FROM comment_reports
     `);
 
+    const [downloads] = await db.query(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed
+      FROM downloads
+    `);
+
+    const [subscriptions] = await db.query(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(
+          CASE
+            WHEN status = 'active'
+              AND start_date <= NOW()
+              AND (end_date IS NULL OR end_date > NOW())
+            THEN 1 ELSE 0
+          END
+        ) AS active,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+        SUM(
+          CASE
+            WHEN status = 'expired'
+              OR (
+                status = 'active'
+                AND end_date IS NOT NULL
+                AND end_date <= NOW()
+              )
+            THEN 1 ELSE 0
+          END
+        ) AS expired,
+        SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled
+      FROM subscriptions
+    `);
+
+    const [subscriptionPlans] = await db.query(`
+      SELECT
+        p.id AS planId,
+        p.name AS planName,
+        p.price AS planPrice,
+        COUNT(s.id) AS totalSubscriptions,
+        SUM(
+          CASE
+            WHEN s.status = 'active'
+              AND s.start_date <= NOW()
+              AND (s.end_date IS NULL OR s.end_date > NOW())
+            THEN 1 ELSE 0
+          END
+        ) AS activeSubscriptions
+      FROM plans p
+      LEFT JOIN subscriptions s ON s.plan_id = p.id
+      GROUP BY p.id, p.name, p.price
+      ORDER BY p.price ASC, p.id ASC
+    `);
+
+    const [monthlySubscriptionTrend] = await db.query(`
+      SELECT
+        DATE_FORMAT(created_at, '%Y-%m') AS month,
+        COUNT(*) AS total
+      FROM subscriptions
+      WHERE created_at >= DATE_SUB(
+        DATE_FORMAT(CURDATE(), '%Y-%m-01'),
+        INTERVAL 5 MONTH
+      )
+      GROUP BY DATE_FORMAT(created_at, '%Y-%m')
+      ORDER BY month ASC
+    `);
+
     res.json({
       success: true,
       stats: {
-        totalUsers: users[0].total,
-        totalVideos: videos[0].total,
-        totalComments: comments[0].total,
-        totalReports: reports[0].total,
-        pendingReports: reports[0].pending || 0,
-        reviewedReports: reports[0].reviewed || 0,
-        dismissedReports: reports[0].dismissed || 0,
-        actionTakenReports: reports[0].action_taken || 0
+        totalUsers: Number(users[0].total) || 0,
+        totalVideos: Number(videos[0].total) || 0,
+        totalComments: Number(comments[0].total) || 0,
+
+        totalReports: Number(reports[0].total) || 0,
+        pendingReports: Number(reports[0].pending) || 0,
+        reviewedReports: Number(reports[0].reviewed) || 0,
+        dismissedReports: Number(reports[0].dismissed) || 0,
+        actionTakenReports: Number(reports[0].action_taken) || 0,
+
+        totalDownloads: Number(downloads[0].total) || 0,
+        completedDownloads: Number(downloads[0].completed) || 0,
+        failedDownloads: Number(downloads[0].failed) || 0,
+
+        totalSubscriptions: Number(subscriptions[0].total) || 0,
+        activeSubscriptions: Number(subscriptions[0].active) || 0,
+        pendingSubscriptions: Number(subscriptions[0].pending) || 0,
+        expiredSubscriptions: Number(subscriptions[0].expired) || 0,
+        cancelledSubscriptions: Number(subscriptions[0].cancelled) || 0,
+        subscriptionPlans: subscriptionPlans.map((plan) => ({
+          ...plan,
+          planPrice: Number(plan.planPrice) || 0,
+          totalSubscriptions: Number(plan.totalSubscriptions) || 0,
+          activeSubscriptions: Number(plan.activeSubscriptions) || 0
+        })),
+        monthlySubscriptionTrend: monthlySubscriptionTrend.map((item) => ({
+          month: item.month,
+          total: Number(item.total) || 0
+        }))
       }
     });
 
@@ -66,35 +156,42 @@ router.get("/stats", async (req, res) => {
 router.get("/users", async (req, res) => {
   try {
     const search = (req.query.search || "").trim();
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const offset = (page - 1) * limit;
 
-    let sql = `
-      SELECT
-        id,
-        username,
-        email,
-        profile_picture,
-        location,
-        preferred_language,
-        role,
-        status
-      FROM users
-      WHERE status != 'deleted'
-    `;
-
+    let where = "WHERE status != 'deleted'";
     let values = [];
 
     if (search) {
-      sql += ` AND (username LIKE ? OR email LIKE ?)`;
+      where += " AND (username LIKE ? OR email LIKE ?)";
       values = [`%${search}%`, `%${search}%`];
     }
 
-    sql += " ORDER BY id DESC";
+    const [countRows] = await db.execute(
+      `SELECT COUNT(*) AS total FROM users ${where}`,
+      values
+    );
 
-    const [users] = await db.execute(sql, values);
+    const [users] = await db.execute(
+      `SELECT id, username, email, profile_picture, location,
+              preferred_language, role, status
+       FROM users
+       ${where}
+       ORDER BY id DESC
+       LIMIT ? OFFSET ?`,
+      [...values, limit, offset]
+    );
+
+    const total = Number(countRows[0].total) || 0;
 
     res.json({
       success: true,
       count: users.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
       users
     });
 
@@ -114,35 +211,42 @@ router.get("/users", async (req, res) => {
 router.get("/users/deleted", async (req, res) => {
   try {
     const search = (req.query.search || "").trim();
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const offset = (page - 1) * limit;
 
-    let sql = `
-      SELECT
-        id,
-        username,
-        email,
-        profile_picture,
-        location,
-        preferred_language,
-        role,
-        status
-      FROM users
-      WHERE status = 'deleted'
-    `;
-
+    let where = "WHERE status = 'deleted'";
     let values = [];
 
     if (search) {
-      sql += ` AND (username LIKE ? OR email LIKE ?)`;
+      where += " AND (username LIKE ? OR email LIKE ?)";
       values = [`%${search}%`, `%${search}%`];
     }
 
-    sql += " ORDER BY id DESC";
+    const [countRows] = await db.execute(
+      `SELECT COUNT(*) AS total FROM users ${where}`,
+      values
+    );
 
-    const [users] = await db.execute(sql, values);
+    const [users] = await db.execute(
+      `SELECT id, username, email, profile_picture, location,
+              preferred_language, role, status
+       FROM users
+       ${where}
+       ORDER BY id DESC
+       LIMIT ? OFFSET ?`,
+      [...values, limit, offset]
+    );
+
+    const total = Number(countRows[0].total) || 0;
 
     res.json({
       success: true,
       count: users.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
       users
     });
 
@@ -160,6 +264,8 @@ router.get("/users/deleted", async (req, res) => {
 // 4. BLOCK USER
 // ======================================
 router.put("/users/:id/block", async (req, res) => {
+  let connection;
+
   try {
     const userId = Number(req.params.id);
 
@@ -177,7 +283,10 @@ router.put("/users/:id/block", async (req, res) => {
       });
     }
 
-    const [result] = await db.execute(
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [result] = await connection.execute(
       `UPDATE users
        SET status = 'blocked'
        WHERE id = ? AND role != 'admin' AND status != 'deleted'`,
@@ -185,11 +294,22 @@ router.put("/users/:id/block", async (req, res) => {
     );
 
     if (result.affectedRows === 0) {
+      await connection.rollback();
+
       return res.status(404).json({
         success: false,
         message: "User not found or cannot be blocked."
       });
     }
+
+    await logAdminAction(connection, req, {
+      action: "USER_BLOCKED",
+      targetType: "user",
+      targetId: userId,
+      details: { new_status: "blocked" }
+    });
+
+    await connection.commit();
 
     res.json({
       success: true,
@@ -197,12 +317,16 @@ router.put("/users/:id/block", async (req, res) => {
     });
 
   } catch (error) {
+    if (connection) await connection.rollback();
+
     console.error("Block user error:", error);
 
     res.status(500).json({
       success: false,
       message: "Unable to block user."
     });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -210,6 +334,8 @@ router.put("/users/:id/block", async (req, res) => {
 // 5. UNBLOCK USER
 // ======================================
 router.put("/users/:id/unblock", async (req, res) => {
+  let connection;
+
   try {
     const userId = Number(req.params.id);
 
@@ -220,7 +346,10 @@ router.put("/users/:id/unblock", async (req, res) => {
       });
     }
 
-    const [result] = await db.execute(
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [result] = await connection.execute(
       `UPDATE users
        SET status = 'active'
        WHERE id = ? AND role != 'admin' AND status = 'blocked'`,
@@ -228,11 +357,22 @@ router.put("/users/:id/unblock", async (req, res) => {
     );
 
     if (result.affectedRows === 0) {
+      await connection.rollback();
+
       return res.status(404).json({
         success: false,
         message: "User not found or cannot be unblocked."
       });
     }
+
+    await logAdminAction(connection, req, {
+      action: "USER_UNBLOCKED",
+      targetType: "user",
+      targetId: userId,
+      details: { new_status: "active" }
+    });
+
+    await connection.commit();
 
     res.json({
       success: true,
@@ -240,12 +380,16 @@ router.put("/users/:id/unblock", async (req, res) => {
     });
 
   } catch (error) {
+    if (connection) await connection.rollback();
+
     console.error("Unblock user error:", error);
 
     res.status(500).json({
       success: false,
       message: "Unable to unblock user."
     });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -253,6 +397,8 @@ router.put("/users/:id/unblock", async (req, res) => {
 // 6. SOFT DELETE USER
 // ======================================
 router.delete("/users/:id", async (req, res) => {
+  let connection;
+
   try {
     const userId = Number(req.params.id);
 
@@ -270,8 +416,11 @@ router.delete("/users/:id", async (req, res) => {
       });
     }
 
-    const [existingUsers] = await db.execute(
-      "SELECT id, role, status FROM users WHERE id = ?",
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [existingUsers] = await connection.execute(
+      "SELECT id, role, status FROM users WHERE id = ? FOR UPDATE",
       [userId]
     );
 
@@ -279,6 +428,8 @@ router.delete("/users/:id", async (req, res) => {
       existingUsers.length === 0 ||
       existingUsers[0].status === "deleted"
     ) {
+      await connection.rollback();
+
       return res.status(404).json({
         success: false,
         message: "User not found."
@@ -286,16 +437,27 @@ router.delete("/users/:id", async (req, res) => {
     }
 
     if (existingUsers[0].role === "admin") {
+      await connection.rollback();
+
       return res.status(403).json({
         success: false,
         message: "Admin accounts cannot be deleted here."
       });
     }
 
-    await db.execute(
+    await connection.execute(
       "UPDATE users SET status = 'deleted' WHERE id = ?",
       [userId]
     );
+
+    await logAdminAction(connection, req, {
+      action: "USER_DELETED",
+      targetType: "user",
+      targetId: userId,
+      details: { previous_status: existingUsers[0].status, new_status: "deleted" }
+    });
+
+    await connection.commit();
 
     res.json({
       success: true,
@@ -303,12 +465,16 @@ router.delete("/users/:id", async (req, res) => {
     });
 
   } catch (error) {
+    if (connection) await connection.rollback();
+
     console.error("Soft delete user error:", error);
 
     res.status(500).json({
       success: false,
       message: "Unable to delete user."
     });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -316,6 +482,8 @@ router.delete("/users/:id", async (req, res) => {
 // 7. RESTORE DELETED USER
 // ======================================
 router.put("/users/:id/restore", async (req, res) => {
+  let connection;
+
   try {
     const userId = Number(req.params.id);
 
@@ -326,7 +494,10 @@ router.put("/users/:id/restore", async (req, res) => {
       });
     }
 
-    const [result] = await db.execute(
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [result] = await connection.execute(
       `UPDATE users
        SET status = 'active'
        WHERE id = ? AND status = 'deleted' AND role != 'admin'`,
@@ -334,11 +505,22 @@ router.put("/users/:id/restore", async (req, res) => {
     );
 
     if (result.affectedRows === 0) {
+      await connection.rollback();
+
       return res.status(404).json({
         success: false,
         message: "Deleted user not found or cannot be restored."
       });
     }
+
+    await logAdminAction(connection, req, {
+      action: "USER_RESTORED",
+      targetType: "user",
+      targetId: userId,
+      details: { new_status: "active" }
+    });
+
+    await connection.commit();
 
     res.json({
       success: true,
@@ -346,12 +528,16 @@ router.put("/users/:id/restore", async (req, res) => {
     });
 
   } catch (error) {
+    if (connection) await connection.rollback();
+
     console.error("Restore user error:", error);
 
     res.status(500).json({
       success: false,
       message: "Unable to restore user."
     });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -486,6 +672,456 @@ router.get("/activity/:id", async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Unable to load login history."
+    });
+  }
+});
+
+
+// ======================================
+// 10. GET ADMIN AUDIT LOGS
+// ======================================
+router.get("/audit-logs", async (req, res) => {
+  try {
+    const search = (req.query.search || "").trim();
+    const action = (req.query.action || "").trim();
+    const targetType = (req.query.targetType || "").trim();
+    const startDate = (req.query.startDate || "").trim();
+    const endDate = (req.query.endDate || "").trim();
+
+    const isValidDate = (value) => {
+      if (!value) return true;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+
+      const date = new Date(`${value}T00:00:00.000Z`);
+      return !Number.isNaN(date.getTime()) &&
+        date.toISOString().slice(0, 10) === value;
+    };
+
+    if (!isValidDate(startDate) || !isValidDate(endDate)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid date. Use YYYY-MM-DD format."
+      });
+    }
+
+    if (startDate && endDate && startDate > endDate) {
+      return res.status(400).json({
+        success: false,
+        message: "Start date cannot be after end date."
+      });
+    }
+
+
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(
+      50,
+      Math.max(1, parseInt(req.query.limit, 10) || 10)
+    );
+    const offset = (page - 1) * limit;
+
+    const conditions = [];
+    const params = [];
+
+    if (search) {
+      conditions.push(`(
+        u.username LIKE ?
+        OR u.email LIKE ?
+        OR al.action LIKE ?
+        OR al.target_type LIKE ?
+        OR CAST(al.target_id AS CHAR) LIKE ?
+        OR al.ip_address LIKE ?
+      )`);
+
+      const searchValue = `%${search}%`;
+      params.push(
+        searchValue,
+        searchValue,
+        searchValue,
+        searchValue,
+        searchValue,
+        searchValue
+      );
+    }
+
+    if (action) {
+      conditions.push("al.action = ?");
+      params.push(action);
+    }
+
+    if (targetType) {
+      conditions.push("al.target_type = ?");
+      params.push(targetType);
+    }
+
+    if (startDate) {
+      conditions.push("al.created_at >= ?");
+      params.push(startDate);
+    }
+
+    if (endDate) {
+      conditions.push("al.created_at < DATE_ADD(?, INTERVAL 1 DAY)");
+      params.push(endDate);
+    }
+
+    const whereClause = conditions.length
+      ? `WHERE ${conditions.join(" AND ")}`
+      : "";
+
+    const [countRows] = await db.execute(
+      `SELECT COUNT(*) AS total
+       FROM admin_audit_logs al
+       LEFT JOIN users u ON u.id = al.admin_id
+       ${whereClause}`,
+      params
+    );
+
+    const [logs] = await db.execute(
+      `SELECT
+        al.id,
+        al.admin_id,
+        COALESCE(u.username, 'Deleted Admin') AS admin_name,
+        al.action,
+        al.target_type,
+        al.target_id,
+        al.details,
+        al.ip_address,
+        al.user_agent,
+        al.created_at
+       FROM admin_audit_logs al
+       LEFT JOIN users u ON u.id = al.admin_id
+       ${whereClause}
+       ORDER BY al.created_at DESC, al.id DESC
+       LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
+    );
+
+    const total = Number(countRows[0].total);
+
+    res.json({
+      success: true,
+      count: logs.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+      logs
+    });
+
+  } catch (error) {
+    console.error("Admin audit logs error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to fetch admin audit logs."
+    });
+  }
+});
+
+
+// ======================================
+// 11. EXPORT ADMIN AUDIT LOGS AS CSV
+// ======================================
+router.get("/audit-logs/export", async (req, res) => {
+  try {
+    const search = (req.query.search || "").trim();
+    const action = (req.query.action || "").trim();
+    const targetType = (req.query.targetType || "").trim();
+    const startDate = (req.query.startDate || "").trim();
+    const endDate = (req.query.endDate || "").trim();
+
+    const isValidDate = (value) => {
+      if (!value) return true;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+
+      const date = new Date(`${value}T00:00:00.000Z`);
+      return !Number.isNaN(date.getTime()) &&
+        date.toISOString().slice(0, 10) === value;
+    };
+
+    if (!isValidDate(startDate) || !isValidDate(endDate)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid date. Use YYYY-MM-DD format."
+      });
+    }
+
+    if (startDate && endDate && startDate > endDate) {
+      return res.status(400).json({
+        success: false,
+        message: "Start date cannot be after end date."
+      });
+    }
+
+
+    const conditions = [];
+    const params = [];
+
+    if (search) {
+      conditions.push(`(
+        u.username LIKE ?
+        OR u.email LIKE ?
+        OR al.action LIKE ?
+        OR al.target_type LIKE ?
+        OR CAST(al.target_id AS CHAR) LIKE ?
+        OR al.ip_address LIKE ?
+      )`);
+
+      const searchValue = `%${search}%`;
+      params.push(
+        searchValue,
+        searchValue,
+        searchValue,
+        searchValue,
+        searchValue,
+        searchValue
+      );
+    }
+
+    if (action) {
+      conditions.push("al.action = ?");
+      params.push(action);
+    }
+
+    if (targetType) {
+      conditions.push("al.target_type = ?");
+      params.push(targetType);
+    }
+
+    if (startDate) {
+      conditions.push("al.created_at >= ?");
+      params.push(startDate);
+    }
+
+    if (endDate) {
+      conditions.push("al.created_at < DATE_ADD(?, INTERVAL 1 DAY)");
+      params.push(endDate);
+    }
+
+    const whereClause = conditions.length
+      ? `WHERE ${conditions.join(" AND ")}`
+      : "";
+
+    const [logs] = await db.execute(
+      `SELECT
+        al.id,
+        al.admin_id,
+        COALESCE(u.username, 'Deleted Admin') AS admin_name,
+        al.action,
+        al.target_type,
+        al.target_id,
+        al.details,
+        al.ip_address,
+        al.user_agent,
+        al.created_at
+       FROM admin_audit_logs al
+       LEFT JOIN users u ON u.id = al.admin_id
+       ${whereClause}
+       ORDER BY al.created_at DESC, al.id DESC`,
+      params
+    );
+
+    const escapeCsv = (value) => {
+      let text = "";
+
+      if (value === null || value === undefined) {
+        text = "";
+      } else if (typeof value === "object") {
+        text = JSON.stringify(value);
+      } else {
+        text = String(value);
+      }
+
+      // Prevent spreadsheet formula injection.
+      if (/^[\s]*[=+\-@]/.test(text)) {
+        text = "'" + text;
+      }
+
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      "ID",
+      "Admin",
+      "Admin ID",
+      "Action",
+      "Target Type",
+      "Target ID",
+      "Details",
+      "IP Address",
+      "User Agent",
+      "Date & Time"
+    ];
+
+    const rows = logs.map((log) => [
+      log.id,
+      log.admin_name,
+      log.admin_id,
+      log.action,
+      log.target_type,
+      log.target_id,
+      log.details,
+      log.ip_address,
+      log.user_agent,
+      log.created_at
+    ]);
+
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((row) => row.map(escapeCsv).join(","))
+    ].join("\r\n");
+
+    const filename = `yourtube-admin-audit-logs-${new Date()
+      .toISOString()
+      .slice(0, 10)}.csv`;
+
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${filename}"`
+    );
+
+    // UTF-8 BOM helps spreadsheet applications display special characters.
+    res.status(200).send("\uFEFF" + csv);
+
+  } catch (error) {
+    console.error("Admin audit CSV export error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to export admin audit logs."
+    });
+  }
+});
+
+
+// Admin Video Analytics
+router.get("/video-analytics", async (req, res) => {
+  try {
+    const [
+      [statusRows],
+      [categoryRows],
+      [topVideos],
+      [watchSummary],
+      [monthlyUploads],
+      [accessLevels]
+    ] = await Promise.all([
+      db.query(`
+        SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published,
+          SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft,
+          SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archived
+        FROM videos
+      `),
+
+      db.query(`
+        SELECT
+          COALESCE(c.name, 'Uncategorized') AS categoryName,
+          COUNT(v.id) AS totalVideos,
+          SUM(CASE WHEN v.status = 'published' THEN 1 ELSE 0 END) AS publishedVideos
+        FROM videos v
+        LEFT JOIN categories c ON c.id = v.category_id
+        GROUP BY c.id, c.name
+        ORDER BY totalVideos DESC, categoryName ASC
+      `),
+
+      db.query(`
+        SELECT
+          v.id,
+          v.title,
+          v.status,
+          COUNT(wh.id) AS watchHistoryRecords,
+          COUNT(DISTINCT wh.user_id) AS uniqueViewers,
+          SUM(CASE WHEN wh.completed = 1 THEN 1 ELSE 0 END) AS completedRecords
+        FROM videos v
+        LEFT JOIN watch_history wh ON wh.video_id = v.id
+        GROUP BY v.id, v.title, v.status
+        ORDER BY watchHistoryRecords DESC, v.id DESC
+        LIMIT 10
+      `),
+
+      db.query(`
+        SELECT
+          COUNT(*) AS totalRecords,
+          COUNT(DISTINCT user_id) AS uniqueViewers,
+          SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS completed,
+          SUM(CASE WHEN completed = 0 THEN 1 ELSE 0 END) AS incomplete
+        FROM watch_history
+      `),
+
+      db.query(`
+        SELECT
+          DATE_FORMAT(created_at, '%Y-%m') AS month,
+          COUNT(*) AS totalUploads,
+          SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS publishedUploads
+        FROM videos
+        WHERE created_at >= DATE_SUB(
+          DATE_FORMAT(CURDATE(), '%Y-%m-01'),
+          INTERVAL 5 MONTH
+        )
+        GROUP BY DATE_FORMAT(created_at, '%Y-%m')
+        ORDER BY month ASC
+      `),
+
+      db.query(`
+        SELECT
+          access_level AS accessLevel,
+          COUNT(*) AS totalVideos
+        FROM videos
+        GROUP BY access_level
+        ORDER BY FIELD(access_level, 'Free', 'Bronze', 'Silver', 'Gold')
+      `)
+    ]);
+
+    const status = statusRows[0] || {};
+    const watching = watchSummary[0] || {};
+
+    res.json({
+      success: true,
+      analytics: {
+        videoStatus: {
+          total: Number(status.total) || 0,
+          published: Number(status.published) || 0,
+          draft: Number(status.draft) || 0,
+          archived: Number(status.archived) || 0
+        },
+        categoryDistribution: categoryRows.map((item) => ({
+          categoryName: item.categoryName,
+          totalVideos: Number(item.totalVideos) || 0,
+          publishedVideos: Number(item.publishedVideos) || 0
+        })),
+        mostWatchedVideos: topVideos.map((item) => ({
+          id: item.id,
+          title: item.title,
+          status: item.status,
+          watchHistoryRecords: Number(item.watchHistoryRecords) || 0,
+          uniqueViewers: Number(item.uniqueViewers) || 0,
+          completedRecords: Number(item.completedRecords) || 0
+        })),
+        watchHistory: {
+          totalRecords: Number(watching.totalRecords) || 0,
+          uniqueViewers: Number(watching.uniqueViewers) || 0,
+          completed: Number(watching.completed) || 0,
+          incomplete: Number(watching.incomplete) || 0
+        },
+        monthlyUploads: monthlyUploads.map((item) => ({
+          month: item.month,
+          totalUploads: Number(item.totalUploads) || 0,
+          publishedUploads: Number(item.publishedUploads) || 0
+        })),
+        accessLevelDistribution: accessLevels.map((item) => ({
+          accessLevel: item.accessLevel,
+          totalVideos: Number(item.totalVideos) || 0
+        }))
+      }
+    });
+
+  } catch (error) {
+    console.error("Admin video analytics error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to load video analytics."
     });
   }
 });

@@ -1,5 +1,6 @@
 
 const db = require("../config/db");
+const logAdminAction = require("../utils/adminAuditLogger");
 
 // Get all reported comments
 const getReportedComments = async (req, res) => {
@@ -91,6 +92,8 @@ const updateReportStatus = async (req, res) => {
     }
 
     const commentId = reports[0].comment_id;
+    const previousStatus = reports[0].status;
+    let affectedCommentIds = [];
 
     // Take action: soft-delete the comment and its replies
     if (status === "action_taken") {
@@ -113,6 +116,7 @@ const updateReportStatus = async (req, res) => {
 
       if (comments.length > 0) {
         const commentIds = comments.map((comment) => comment.id);
+        affectedCommentIds = commentIds;
         const placeholders = commentIds.map(() => "?").join(",");
 
         await connection.query(
@@ -131,6 +135,25 @@ const updateReportStatus = async (req, res) => {
        WHERE id = ?`,
       [status, reportId]
     );
+
+    const auditActions = {
+      reviewed: "REPORT_REVIEWED",
+      dismissed: "REPORT_DISMISSED",
+      action_taken: "COMMENT_ACTION_TAKEN"
+    };
+
+    await logAdminAction(connection, req, {
+      action: auditActions[status],
+      targetType: status === "action_taken" ? "comment" : "report",
+      targetId: status === "action_taken" ? commentId : reportId,
+      details: {
+        report_id: reportId,
+        comment_id: commentId,
+        previous_status: previousStatus,
+        new_status: status,
+        hidden_comment_ids: affectedCommentIds
+      }
+    });
 
     await connection.commit();
 

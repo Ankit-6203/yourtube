@@ -22,15 +22,54 @@ import Dashboard from "./pages/Dashboard";
 import Profile from "./pages/Profile";
 import Settings from "./pages/Settings";
 import AdminUpload from "./pages/AdminUpload";
+import AdminVideos from "./pages/AdminVideos";
 import Videos from "./pages/Videos";
 import VideoPlayer from "./pages/VideoPlayer";
 import Plans from "./pages/Plans";
 import WatchHistory from "./pages/WatchHistory";
+import DownloadHistory from "./pages/DownloadHistory";
 import AdminDashboard from "./pages/AdminDashboard";
+import AdminUsers from "./pages/AdminUsers";
+import AdminActivity from "./pages/AdminActivity";
+import AdminComments from "./pages/AdminComments";
+import AdminAuditLogs from "./pages/AdminAuditLogs";
 
 
 import api from "./services/api";
 
+
+
+function ProtectedRoute({ children }) {
+  const token = localStorage.getItem("token");
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return children;
+}
+
+function AdminRoute({ children }) {
+  const token = localStorage.getItem("token");
+
+  let user = null;
+
+  try {
+    user = JSON.parse(localStorage.getItem("user") || "null");
+  } catch {
+    user = null;
+  }
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (user?.role !== "admin") {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return children;
+}
 
 function Home() {
   const [videos, setVideos] = useState([]);
@@ -105,6 +144,10 @@ function Home() {
 
           <Link to="/watch-history" className="hover:text-red-600">
             History
+          </Link>
+
+          <Link to="/download-history" className="hover:text-red-600">
+            Download History
           </Link>
 
           <Link to="/login" className="hover:text-red-600">
@@ -397,14 +440,20 @@ function App() {
       <Route path="/profile" element={<Profile />} />
       <Route path="/settings" element={<Settings />} />
 
-      <Route path="/admin/upload" element={<AdminUpload />} />
-      <Route path="/admin/dashboard" element={<AdminDashboard />} />
+      <Route path="/admin/upload" element={<AdminRoute><AdminUpload /></AdminRoute>} />
+      <Route path="/admin/videos" element={<AdminRoute><AdminVideos /></AdminRoute>} />
+      <Route path="/admin/dashboard" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
+      <Route path="/admin/users" element={<AdminRoute><AdminUsers /></AdminRoute>} />
+      <Route path="/admin/activity" element={<AdminRoute><AdminActivity /></AdminRoute>} />
+      <Route path="/admin/comments" element={<AdminRoute><AdminComments /></AdminRoute>} />
+      <Route path="/admin/audit-logs" element={<AdminRoute><AdminAuditLogs /></AdminRoute>} />
 
       <Route path="/videos" element={<Videos />} />
       <Route path="/videos/:id" element={<VideoPlayer />} />
 
       <Route path="/plans" element={<Plans />} />
       <Route path="/watch-history" element={<WatchHistory />} />
+      <Route path="/download-history" element={<DownloadHistory />} />
 
       {/* Redirect unknown URLs to homepage */}
       <Route

@@ -5,19 +5,27 @@ import api from "../services/api";
 function AdminUsers() {
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [view, setView] = useState("active");
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
   // ======================================
   // LOAD USERS
   // ======================================
-  const fetchUsers = async () => {
+  const fetchUsers = async ({ preserveMessages = false } = {}) => {
     try {
       setLoading(true);
-      setError("");
-      setMessage("");
+
+      if (!preserveMessages) {
+        setError("");
+        setMessage("");
+      }
 
       const endpoint =
         view === "deleted"
@@ -25,23 +33,75 @@ function AdminUsers() {
           : "/admin/users";
 
       const response = await api.get(endpoint, {
-        params: { search }
+        params: {
+          search: debouncedSearch,
+          page,
+          limit: 10
+        }
       });
 
       setUsers(response.data.users || []);
+      setTotal(Number(response.data.total) || 0);
+      setTotalPages(Number(response.data.totalPages) || 0);
+      return true;
     } catch (err) {
       console.error("Fetch users error:", err);
       setError(
         err.response?.data?.message || "Unable to load users."
       );
+      return false;
     } finally {
       setLoading(false);
     }
   };
 
+  // Debounce search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Load users when tab, search, or page changes
   useEffect(() => {
     fetchUsers();
-  }, [view, search]);
+  }, [view, debouncedSearch, page]);
+
+  // ======================================
+  // BLOCK USER
+  // ======================================
+  // ======================================
+  // ADMIN USER ACTIONS
+  // ======================================
+  const runUserAction = async (action, successMessage) => {
+    if (actionLoading) return;
+
+    setActionLoading(true);
+    setError("");
+    setMessage("");
+
+    try {
+      await action();
+
+      const refreshed = await fetchUsers({
+        preserveMessages: true
+      });
+
+      if (refreshed) {
+        setMessage(successMessage);
+      }
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+        "Unable to complete user action."
+      );
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   // ======================================
   // BLOCK USER
@@ -51,30 +111,20 @@ function AdminUsers() {
       return;
     }
 
-    try {
-      await api.put(`/admin/users/${userId}/block`);
-      setMessage("User blocked successfully.");
-      fetchUsers();
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Unable to block user."
-      );
-    }
+    await runUserAction(
+      () => api.put(`/admin/users/${userId}/block`),
+      "User blocked successfully."
+    );
   };
 
   // ======================================
   // UNBLOCK USER
   // ======================================
   const handleUnblock = async (userId) => {
-    try {
-      await api.put(`/admin/users/${userId}/unblock`);
-      setMessage("User unblocked successfully.");
-      fetchUsers();
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Unable to unblock user."
-      );
-    }
+    await runUserAction(
+      () => api.put(`/admin/users/${userId}/unblock`),
+      "User unblocked successfully."
+    );
   };
 
   // ======================================
@@ -89,15 +139,10 @@ function AdminUsers() {
       return;
     }
 
-    try {
-      await api.delete(`/admin/users/${userId}`);
-      setMessage("User deleted successfully.");
-      fetchUsers();
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Unable to delete user."
-      );
-    }
+    await runUserAction(
+      () => api.delete(`/admin/users/${userId}`),
+      "User deleted successfully."
+    );
   };
 
   // ======================================
@@ -108,21 +153,17 @@ function AdminUsers() {
       return;
     }
 
-    try {
-      await api.put(`/admin/users/${userId}/restore`);
-      setMessage("User restored successfully.");
-      fetchUsers();
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Unable to restore user."
-      );
-    }
+    await runUserAction(
+      () => api.put(`/admin/users/${userId}/restore`),
+      "User restored successfully."
+    );
   };
 
   // ======================================
   // STYLES
   // ======================================
-  const styles = {
+
+const styles = {
     container: {
       padding: "30px",
       color: "#222",
@@ -222,7 +263,10 @@ function AdminUsers() {
             background: view === "active" ? "#222" : "#fff",
             color: view === "active" ? "#fff" : "#222"
           }}
-          onClick={() => setView("active")}
+          onClick={() => {
+            setView("active");
+            setPage(1);
+          }}
         >
           Active Users
         </button>
@@ -233,7 +277,10 @@ function AdminUsers() {
             background: view === "deleted" ? "#222" : "#fff",
             color: view === "deleted" ? "#fff" : "#222"
           }}
-          onClick={() => setView("deleted")}
+          onClick={() => {
+            setView("deleted");
+            setPage(1);
+          }}
         >
           Deleted Users
         </button>
@@ -322,6 +369,7 @@ function AdminUsers() {
                           ...styles.button,
                           background: "#198754"
                         }}
+                        disabled={actionLoading}
                         onClick={() => handleRestore(user.id)}
                       >
                         Restore
@@ -334,6 +382,7 @@ function AdminUsers() {
                               ...styles.button,
                               background: "#198754"
                             }}
+                            disabled={actionLoading}
                             onClick={() => handleUnblock(user.id)}
                           >
                             Unblock
@@ -344,6 +393,7 @@ function AdminUsers() {
                               ...styles.button,
                               background: "#fd7e14"
                             }}
+                            disabled={actionLoading}
                             onClick={() => handleBlock(user.id)}
                           >
                             Block
@@ -355,6 +405,7 @@ function AdminUsers() {
                             ...styles.button,
                             background: "#dc3545"
                           }}
+                          disabled={actionLoading}
                           onClick={() => handleDelete(user.id)}
                         >
                           Delete
@@ -368,6 +419,51 @@ function AdminUsers() {
           </table>
         </div>
       )}
+
+      {/* PAGINATION */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "12px",
+          flexWrap: "wrap",
+          marginTop: "20px"
+        }}
+      >
+        <p style={{ margin: 0 }}>
+          Total users: <strong>{total}</strong>
+          {" | "}
+          Page <strong>{totalPages === 0 ? 0 : page}</strong> of{" "}
+          <strong>{totalPages}</strong>
+        </p>
+
+        <div style={{ display: "flex", gap: "8px" }}>
+          <button
+            style={{
+              ...styles.tab,
+              opacity: page <= 1 || loading ? 0.5 : 1,
+              cursor: page <= 1 || loading ? "not-allowed" : "pointer"
+            }}
+            disabled={page <= 1 || loading}
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+          >
+            Previous
+          </button>
+
+          <button
+            style={{
+              ...styles.tab,
+              opacity: page >= totalPages || loading ? 0.5 : 1,
+              cursor: page >= totalPages || loading ? "not-allowed" : "pointer"
+            }}
+            disabled={page >= totalPages || loading}
+            onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+          >
+            Next
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
