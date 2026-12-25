@@ -1,5 +1,7 @@
 
 const db = require("../config/db");
+const fs = require("fs");
+const { normalizeYouTubeUrl } = require("../utils/youtubeUrl");
 
 // Convert download permission safely from form or JSON values.
 const parseDownloadable = (value) => {
@@ -32,10 +34,35 @@ exports.createVideo = async (req, res) => {
       access_level
     } = req.body;
 
-    if (!title || !video_url || !category_id) {
+    if (
+      typeof title !== "string" || !title.trim() ||
+      typeof video_url !== "string" || !video_url.trim() ||
+      !category_id
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Title, video URL and category are required."
+        message: "Title, valid YouTube URL and category are required."
+      });
+    }
+
+    const normalizedVideoUrl = normalizeYouTubeUrl(video_url);
+
+    if (!normalizedVideoUrl) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid HTTPS YouTube video URL."
+      });
+    }
+
+    const allowedAccessLevels = ["Free", "Bronze", "Silver", "Gold"];
+    const videoAccessLevel = access_level === undefined
+      ? "Free"
+      : access_level;
+
+    if (!allowedAccessLevels.includes(videoAccessLevel)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid video access level."
       });
     }
 
@@ -87,18 +114,19 @@ exports.createVideo = async (req, res) => {
       `INSERT INTO videos
        (title, description, video_url, thumbnail_url,
         duration_seconds, category_id, uploaded_by,
-        is_downloadable, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        is_downloadable, status, access_level)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         title.trim(),
         description || null,
-        video_url.trim(),
+        normalizedVideoUrl,
         thumbnail_url || null,
         duration,
         categoryId,
         req.user.id,
         downloadable,
-        videoStatus
+        videoStatus,
+        videoAccessLevel
       ]
     );
 
@@ -126,9 +154,17 @@ exports.getPublishedVideos = async (req, res) => {
       `SELECT v.id, v.title, v.description, v.video_url,
               v.thumbnail_url, v.duration_seconds,
               v.is_downloadable, v.created_at,
-              c.name AS category_name
+              v.access_level, v.category_id,
+              c.name AS category_name,
+              v.uploaded_by,
+              u.username AS uploader_name,
+              u.profile_picture AS uploader_picture,
+              ch.id AS channel_id,
+              ch.channel_name
        FROM videos v
        LEFT JOIN categories c ON v.category_id = c.id
+       LEFT JOIN users u ON v.uploaded_by = u.id
+       LEFT JOIN channels ch ON ch.user_id = v.uploaded_by
        WHERE v.status = 'published'
        ORDER BY v.created_at DESC`
     );
@@ -199,7 +235,8 @@ exports.updateVideo = async (req, res) => {
       duration_seconds,
       category_id,
       is_downloadable,
-      status
+      status,
+      access_level
     } = req.body;
 
     const downloadable = is_downloadable === undefined
@@ -211,6 +248,35 @@ exports.updateVideo = async (req, res) => {
         success: false,
         message: "Invalid download permission value."
       });
+    }
+
+    let normalizedUpdatedVideoUrl = null;
+
+    if (video_url !== undefined) {
+      if (typeof video_url !== "string" || !video_url.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Video URL cannot be empty."
+        });
+      }
+
+      const trimmedUrl = video_url.trim();
+      normalizedUpdatedVideoUrl = normalizeYouTubeUrl(trimmedUrl);
+
+      const isLocalUpload = /^\/uploads\/[A-Za-z0-9._-]+$/.test(trimmedUrl);
+      const isExistingDemoVideo =
+        trimmedUrl === "https://www.w3schools.com/html/mov_bbb.mp4";
+
+      if (!normalizedUpdatedVideoUrl && !isLocalUpload && !isExistingDemoVideo) {
+        return res.status(400).json({
+          success: false,
+          message: "Video URL must be a valid YouTube link or an existing local video."
+        });
+      }
+
+      if (!normalizedUpdatedVideoUrl) {
+        normalizedUpdatedVideoUrl = trimmedUrl;
+      }
     }
 
     const allowedStatuses = ["draft", "published", "archived"];
@@ -233,7 +299,7 @@ exports.updateVideo = async (req, res) => {
       });
     }
 
-    if (title !== undefined && !title.trim()) {
+    if (title !== undefined && (typeof title !== "string" || !title.trim())) {
       return res.status(400).json({
         success: false,
         message: "Video title cannot be empty."
@@ -303,7 +369,7 @@ exports.updateVideo = async (req, res) => {
       [
         title?.trim() || null,
         description ?? null,
-        video_url?.trim() || null,
+        normalizedUpdatedVideoUrl,
         thumbnail_url ?? null,
         duration_seconds === undefined ? null : Number(duration_seconds),
         category_id === undefined ? null : Number(category_id),
@@ -393,9 +459,18 @@ exports.getPublishedVideoById = async (req, res) => {
     const [videos] = await db.execute(
       `SELECT v.id, v.title, v.description, v.video_url,
               v.thumbnail_url, v.duration_seconds,
-              v.is_downloadable, c.name AS category_name
+              v.is_downloadable, v.created_at, v.access_level,
+              v.category_id,
+              c.name AS category_name,
+              v.uploaded_by,
+              u.username AS uploader_name,
+              u.profile_picture AS uploader_picture,
+              ch.id AS channel_id,
+              ch.channel_name
        FROM videos v
        LEFT JOIN categories c ON v.category_id = c.id
+       LEFT JOIN users u ON v.uploaded_by = u.id
+       LEFT JOIN channels ch ON ch.user_id = v.uploaded_by
        WHERE v.id = ? AND v.status = 'published'`,
       [videoId]
     );
@@ -424,6 +499,27 @@ exports.getPublishedVideoById = async (req, res) => {
 
 // ADMIN: Upload an actual video file
 exports.uploadVideo = async (req, res) => {
+  const cleanupUploadedFile = async () => {
+    if (req.file?.path) {
+      try {
+        await fs.promises.unlink(req.file.path);
+      } catch (error) {
+        if (error.code !== "ENOENT") {
+          console.error("Uploaded file cleanup error:", error);
+        }
+      }
+    }
+  };
+
+  const fail = async (status, message) => {
+    await cleanupUploadedFile();
+
+    return res.status(status).json({
+      success: false,
+      message
+    });
+  };
+
   try {
     const {
       title,
@@ -432,7 +528,8 @@ exports.uploadVideo = async (req, res) => {
       duration_seconds,
       category_id,
       is_downloadable,
-      status
+      status,
+      access_level
     } = req.body;
 
     if (!req.file) {
@@ -442,11 +539,12 @@ exports.uploadVideo = async (req, res) => {
       });
     }
 
-    if (!title || !category_id || !duration_seconds) {
-      return res.status(400).json({
-        success: false,
-        message: "Title, category and duration are required."
-      });
+    if (typeof title !== "string" || !title.trim() ||
+        !category_id || duration_seconds === undefined) {
+      return await fail(
+        400,
+        "Title, category and duration are required."
+      );
     }
 
     const downloadable = is_downloadable === undefined
@@ -454,30 +552,30 @@ exports.uploadVideo = async (req, res) => {
       : parseDownloadable(is_downloadable);
 
     if (downloadable === null) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid download permission value."
-      });
+      return await fail(400, "Invalid download permission value.");
+    }
+
+    const allowedAccessLevels = ["Free", "Bronze", "Silver", "Gold"];
+    const videoAccessLevel = access_level === undefined
+      ? "Free"
+      : access_level;
+
+    if (!allowedAccessLevels.includes(videoAccessLevel)) {
+      return await fail(400, "Invalid video access level.");
     }
 
     const duration = Number(duration_seconds);
     const categoryId = Number(category_id);
 
-    if (!Number.isInteger(duration) || duration <= 0 ||
-        !Number.isInteger(categoryId) || categoryId <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid duration or category."
-      });
+    if (!Number.isSafeInteger(duration) || duration <= 0 ||
+        !Number.isSafeInteger(categoryId) || categoryId <= 0) {
+      return await fail(400, "Invalid duration or category.");
     }
 
     const videoStatus = status || "draft";
 
     if (!["draft", "published", "archived"].includes(videoStatus)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid video status."
-      });
+      return await fail(400, "Invalid video status.");
     }
 
     const [categories] = await db.execute(
@@ -486,10 +584,7 @@ exports.uploadVideo = async (req, res) => {
     );
 
     if (categories.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Selected category does not exist."
-      });
+      return await fail(400, "Selected category does not exist.");
     }
 
     const videoUrl = `/uploads/${req.file.filename}`;
@@ -498,8 +593,8 @@ exports.uploadVideo = async (req, res) => {
       `INSERT INTO videos
        (title, description, video_url, thumbnail_url,
         duration_seconds, category_id, uploaded_by,
-        is_downloadable, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        is_downloadable, status, access_level)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         title.trim(),
         description || null,
@@ -509,7 +604,8 @@ exports.uploadVideo = async (req, res) => {
         categoryId,
         req.user.id,
         downloadable,
-        videoStatus
+        videoStatus,
+        videoAccessLevel
       ]
     );
 
@@ -517,11 +613,13 @@ exports.uploadVideo = async (req, res) => {
       success: true,
       message: "Video uploaded successfully!",
       videoId: result.insertId,
-      videoUrl: `http://localhost:5001${videoUrl}`
+      videoUrl
     });
 
   } catch (error) {
     console.error("Video upload error:", error);
+
+    await cleanupUploadedFile();
 
     return res.status(500).json({
       success: false,

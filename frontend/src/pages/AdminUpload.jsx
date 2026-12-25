@@ -13,12 +13,47 @@ const ALLOWED_VIDEO_TYPES = [
 
 const ALLOWED_VIDEO_EXTENSIONS = [".mp4", ".webm", ".mov"];
 
+function getYouTubeThumbnailUrl(value) {
+  try {
+    const url = new URL(value);
+    const allowedHosts = [
+      "youtube.com",
+      "www.youtube.com",
+      "m.youtube.com",
+      "youtu.be"
+    ];
+
+    if (url.protocol !== "https:" || !allowedHosts.includes(url.hostname)) {
+      return "";
+    }
+
+    let videoId = "";
+
+    if (url.hostname === "youtu.be") {
+      videoId = url.pathname.split("/").filter(Boolean)[0] || "";
+    } else if (url.pathname === "/watch") {
+      videoId = url.searchParams.get("v") || "";
+    } else {
+      const match = url.pathname.match(/^\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{11})\/?$/);
+      videoId = match?.[1] || "";
+    }
+
+    return /^[a-zA-Z0-9_-]{11}$/.test(videoId)
+      ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 function AdminUpload() {
   const [categories, setCategories] = useState([]);
   const [videoFile, setVideoFile] = useState(null);
+  const [uploadMode, setUploadMode] = useState("file");
   const [form, setForm] = useState({
     title: "",
     description: "",
+    youtube_url: "",
     category_id: "",
     duration_seconds: "",
     thumbnail_url: "",
@@ -34,7 +69,7 @@ function AdminUpload() {
       try {
         const response = await api.get("/videos/categories");
         setCategories(response.data.categories || []);
-      } catch (error) {
+      } catch {
         setMessage("Unable to load categories.");
       }
     };
@@ -55,40 +90,51 @@ function AdminUpload() {
     if (loading) return;
 
     setMessage("");
-    if (!videoFile) {
-      setMessage("Please select a video file.");
-      return;
-    }
 
-    const extension = videoFile.name
-      .slice(videoFile.name.lastIndexOf("."))
-      .toLowerCase();
-
-    if (!ALLOWED_VIDEO_EXTENSIONS.includes(extension)) {
-      setMessage("Only MP4, WebM, and MOV video files are allowed.");
+    if (!form.title.trim() || !form.category_id) {
+      setMessage("Title and category are required.");
       return;
     }
 
     if (
-      videoFile.type &&
-      !ALLOWED_VIDEO_TYPES.includes(videoFile.type)
+      uploadMode === "file" &&
+      (!Number.isInteger(Number(form.duration_seconds)) ||
+        Number(form.duration_seconds) <= 0)
     ) {
-      setMessage("Unsupported video file format.");
+      setMessage("Enter a valid video duration in seconds.");
       return;
     }
 
-    if (videoFile.size > MAX_VIDEO_SIZE) {
-      setMessage("Video file size must not exceed 500 MB.");
+    if (uploadMode === "youtube" && !form.youtube_url.trim()) {
+      setMessage("Please enter a YouTube video URL.");
       return;
     }
 
-    const data = new FormData();
+    if (uploadMode === "file") {
+      if (!videoFile) {
+        setMessage("Please select a video file.");
+        return;
+      }
 
-    Object.entries(form).forEach(([key, value]) => {
-      data.append(key, value);
-    });
+      const extension = videoFile.name
+        .slice(videoFile.name.lastIndexOf("."))
+        .toLowerCase();
 
-    data.append("video", videoFile);
+      if (!ALLOWED_VIDEO_EXTENSIONS.includes(extension)) {
+        setMessage("Only MP4, WebM, and MOV video files are allowed.");
+        return;
+      }
+
+      if (videoFile.type && !ALLOWED_VIDEO_TYPES.includes(videoFile.type)) {
+        setMessage("Unsupported video file format.");
+        return;
+      }
+
+      if (videoFile.size > MAX_VIDEO_SIZE) {
+        setMessage("Video file size must not exceed 500 MB.");
+        return;
+      }
+    }
 
     try {
       setLoading(true);
@@ -100,20 +146,41 @@ function AdminUpload() {
         return;
       }
 
-      const response = await api.post("/videos/upload", data, {
-  headers: {
-    Authorization: `Bearer ${token}`,
-    
-  }
-});
+      const headers = { Authorization: `Bearer ${token}` };
+      let response;
 
-      setMessage(
-        response.data.message || "Video uploaded successfully!"
-      );
+      if (uploadMode === "youtube") {
+        response = await api.post("/videos", {
+          title: form.title.trim(),
+          description: form.description,
+          video_url: form.youtube_url.trim(),
+          thumbnail_url:
+            form.thumbnail_url.trim() ||
+            getYouTubeThumbnailUrl(form.youtube_url),
+          duration_seconds: Number(form.duration_seconds || 0),
+          category_id: Number(form.category_id),
+          is_downloadable: "false",
+          status: form.status,
+          access_level: "Free"
+        }, { headers });
+      } else {
+        const data = new FormData();
+
+        Object.entries(form).forEach(([key, value]) => {
+          if (key !== "youtube_url") data.append(key, value);
+        });
+
+        data.append("video", videoFile);
+
+        response = await api.post("/videos/upload", data, { headers });
+      }
+
+      setMessage(response.data.message || "Video saved successfully!");
 
       setForm({
         title: "",
         description: "",
+        youtube_url: "",
         category_id: "",
         duration_seconds: "",
         thumbnail_url: "",
@@ -123,25 +190,52 @@ function AdminUpload() {
 
       setVideoFile(null);
       e.target.reset();
-
     } catch (error) {
-      console.error("Upload error:", error.response?.data || error);
-
-      setMessage(
-        error.response?.data?.message || "Video upload failed."
-      );
+      console.error("Video upload error:", error.response?.data || error);
+      setMessage(error.response?.data?.message || "Unable to save video.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-900 p-6">
-      <div className="max-w-2xl mx-auto bg-white dark:bg-slate-800 p-6 rounded-xl shadow">
+    <div className="admin-upload min-h-screen bg-slate-100 dark:bg-slate-900 p-4 sm:p-6">
+      <div className="w-full max-w-2xl mx-auto bg-white dark:bg-slate-800 p-5 sm:p-6 rounded-xl shadow">
 
         <h1 className="text-2xl font-bold mb-6 dark:text-white">
           Upload a New Video
         </h1>
+        <div className="mb-6 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-700">
+          <button
+            type="button"
+            onClick={() => {
+              setUploadMode("file");
+              setMessage("");
+            }}
+            className={`rounded-lg px-3 py-3 text-sm font-semibold transition ${
+              uploadMode === "file"
+                ? "bg-white text-slate-900 shadow dark:bg-slate-900 dark:text-white"
+                : "text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            Local Video File
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUploadMode("youtube");
+              setMessage("");
+            }}
+            className={`rounded-lg px-3 py-3 text-sm font-semibold transition ${
+              uploadMode === "youtube"
+                ? "bg-white text-slate-900 shadow dark:bg-slate-900 dark:text-white"
+                : "text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            YouTube Link
+          </button>
+        </div>
+
 
         <form onSubmit={handleSubmit} className="space-y-4">
 
@@ -192,11 +286,17 @@ function AdminUpload() {
             min="1"
             value={form.duration_seconds}
             onChange={handleChange}
-            placeholder="Duration in seconds"
-            required
+            placeholder={
+              uploadMode === "youtube"
+                ? "Duration in seconds (optional for YouTube)"
+                : "Duration in seconds"
+            }
+            required={uploadMode === "file"}
+            disabled={loading}
             className="w-full border p-3 rounded"
           />
 
+          {uploadMode === "file" ? (
           <div>
             <label className="block mb-2 font-medium dark:text-white">
               Select video file
@@ -255,6 +355,29 @@ function AdminUpload() {
             </p>
           </div>
 
+          ) : (
+            <div>
+              <label className="mb-2 block font-medium dark:text-white">
+                YouTube video URL
+              </label>
+              <input
+                type="url"
+                name="youtube_url"
+                value={form.youtube_url}
+                onChange={handleChange}
+                placeholder="https://www.youtube.com/watch?v=..."
+                disabled={loading}
+                required
+                className="w-full rounded-lg border p-3 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+              />
+              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                Supported: YouTube video, Shorts, Live and youtu.be links.
+                Thumbnail is generated automatically when a custom one is not provided.
+                Embedded YouTube videos cannot use YourTube downloads.
+              </p>
+            </div>
+          )}
+
           <select
             name="is_downloadable"
             value={form.is_downloadable}
@@ -277,10 +400,10 @@ function AdminUpload() {
 
           <button
             type="submit"
-            disabled={loading || !videoFile}
+            disabled={loading || (uploadMode === "file" && !videoFile)}
             className="w-full bg-blue-600 text-white p-3 rounded-lg disabled:opacity-50"
           >
-            {loading ? "Uploading..." : "Upload Video"}
+            {loading ? "Saving..." : uploadMode === "youtube" ? "Add YouTube Video" : "Upload Video"}
           </button>
 
           {message && (

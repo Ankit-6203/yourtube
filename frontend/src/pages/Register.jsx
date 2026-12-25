@@ -47,10 +47,11 @@ function Register() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100 px-4">
+    <div className="auth-page min-h-screen flex items-center justify-center bg-slate-100 px-4">
 
-      <div className="bg-white w-full max-w-md p-8 rounded-2xl shadow-lg">
+      <div className="auth-card bg-white w-full max-w-md p-8 rounded-2xl shadow-lg">
 
+        <span className="auth-eyebrow">JOIN THE COMMUNITY</span>
         <h1 className="text-3xl font-bold text-center text-blue-600">
           Yourtube
         </h1>
@@ -76,6 +77,8 @@ function Register() {
               onChange={handleChange}
               placeholder="Enter your name"
               required
+              minLength={2}
+              maxLength={100}
               className="w-full border rounded-lg px-4 py-3 outline-blue-500"
             />
           </div>
@@ -91,6 +94,7 @@ function Register() {
               onChange={handleChange}
               placeholder="Enter your email"
               required
+              maxLength={150}
               className="w-full border rounded-lg px-4 py-3 outline-blue-500"
             />
           </div>
@@ -107,6 +111,7 @@ function Register() {
               placeholder="Minimum 8 characters"
               minLength={8}
               required
+              maxLength={72}
               className="w-full border rounded-lg px-4 py-3 outline-blue-500"
             />
           </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import api from "../services/api";
 
 function AdminAuditLogs() {
@@ -27,6 +27,8 @@ function AdminAuditLogs() {
   }, [search]);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     const fetchLogs = async () => {
       try {
         setLoading(true);
@@ -41,24 +43,33 @@ function AdminAuditLogs() {
             endDate,
             page,
             limit: 10
-          }
+          },
+          signal: controller.signal
         });
+
+        if (controller.signal.aborted) return;
 
         setLogs(response.data.logs || []);
         setTotal(Number(response.data.total) || 0);
         setTotalPages(Number(response.data.totalPages) || 0);
       } catch (err) {
+        if (controller.signal.aborted) return;
+
         console.error("Fetch audit logs error:", err);
         setError(
           err.response?.data?.message ||
           "Unable to load admin audit logs."
         );
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
 
     fetchLogs();
+
+    return () => controller.abort();
   }, [debouncedSearch, action, targetType, startDate, endDate, page]);
 
   const exportAuditLogs = async () => {
@@ -96,7 +107,26 @@ function AdminAuditLogs() {
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error("Export audit logs error:", err);
-      setError("Unable to export audit logs. Please try again.");
+
+      let message = "Unable to export audit logs. Please try again.";
+      const responseData = err.response?.data;
+
+      if (responseData instanceof Blob) {
+        try {
+          const errorText = await responseData.text();
+          const errorData = JSON.parse(errorText);
+
+          if (typeof errorData.message === "string") {
+            message = errorData.message;
+          }
+        } catch {
+          // Keep the fallback message if the response is not valid JSON.
+        }
+      } else if (typeof responseData?.message === "string") {
+        message = responseData.message;
+      }
+
+      setError(message);
     } finally {
       setExporting(false);
     }
@@ -132,7 +162,7 @@ function AdminAuditLogs() {
       maxWidth: "1400px",
       margin: "0 auto",
       padding: "30px 20px",
-      color: "var(--text-primary, #111827)"
+      color: "var(--text-primary, #f4f4f5)"
     },
     header: {
       display: "flex",
@@ -148,7 +178,7 @@ function AdminAuditLogs() {
       margin: 0
     },
     summary: {
-      background: "var(--card-bg, #f3f4f6)",
+      background: "var(--card-bg, #18181b)",
       padding: "16px 20px",
       borderRadius: "10px",
       marginBottom: "20px"
@@ -162,16 +192,16 @@ function AdminAuditLogs() {
     input: {
       width: "100%",
       padding: "11px 12px",
-      border: "1px solid var(--border-color, #d1d5db)",
+      border: "1px solid var(--border-color, #303038)",
       borderRadius: "8px",
-      background: "var(--input-bg, #ffffff)",
-      color: "var(--text-primary, #111827)",
+      background: "var(--input-bg, #18181b)",
+      color: "var(--text-primary, #f4f4f5)",
       boxSizing: "border-box"
     },
     tableWrapper: {
       width: "100%",
       overflowX: "auto",
-      border: "1px solid var(--border-color, #e5e7eb)",
+      border: "1px solid var(--border-color, #303038)",
       borderRadius: "10px"
     },
     table: {
@@ -182,28 +212,28 @@ function AdminAuditLogs() {
     th: {
       padding: "13px",
       textAlign: "left",
-      background: "var(--card-bg, #f3f4f6)",
-      borderBottom: "1px solid var(--border-color, #e5e7eb)",
+      background: "var(--card-bg, #18181b)",
+      borderBottom: "1px solid var(--border-color, #303038)",
       fontSize: "13px"
     },
     td: {
       padding: "13px",
-      borderBottom: "1px solid var(--border-color, #e5e7eb)",
+      borderBottom: "1px solid var(--border-color, #303038)",
       fontSize: "13px",
       verticalAlign: "top"
     },
     button: {
       padding: "8px 12px",
-      border: "1px solid var(--border-color, #d1d5db)",
+      border: "1px solid var(--border-color, #303038)",
       borderRadius: "7px",
       cursor: "pointer",
-      background: "var(--card-bg, #f3f4f6)",
-      color: "var(--text-primary, #111827)"
+      background: "var(--card-bg, #18181b)",
+      color: "var(--text-primary, #f4f4f5)"
     },
     details: {
       whiteSpace: "pre-wrap",
       overflowWrap: "anywhere",
-      background: "var(--card-bg, #f3f4f6)",
+      background: "var(--card-bg, #18181b)",
       padding: "12px",
       borderRadius: "8px",
       fontSize: "12px",
@@ -217,7 +247,7 @@ function AdminAuditLogs() {
   };
 
   return (
-    <div style={styles.container}>
+    <div className="admin-audit-logs" style={styles.container}>
       <div style={styles.header}>
         <h1 style={styles.title}>Admin Audit Logs</h1>
 
@@ -225,7 +255,7 @@ function AdminAuditLogs() {
           <button
             style={{
               ...styles.button,
-              background: "var(--button-primary, #2563eb)",
+              background: "var(--button-primary, #ef233c)",
               color: "#ffffff",
               opacity: exporting ? 0.6 : 1
             }}
@@ -316,8 +346,8 @@ function AdminAuditLogs() {
         <div
           style={{
             ...styles.message,
-            background: "#fee2e2",
-            color: "#991b1b"
+            background: "#3a1820",
+            color: "#fda4af"
           }}
         >
           {error}
@@ -327,7 +357,7 @@ function AdminAuditLogs() {
       {loading ? (
         <p>Loading audit logs...</p>
       ) : (
-        <div style={styles.tableWrapper}>
+        <div className="admin-table-scroll" style={styles.tableWrapper}>
           <table style={styles.table}>
             <thead>
               <tr>
@@ -351,8 +381,8 @@ function AdminAuditLogs() {
                 </tr>
               ) : (
                 logs.map((log) => (
-                  <>
-                    <tr key={log.id}>
+                  <Fragment key={log.id}>
+                    <tr>
                       <td style={styles.td}>{log.id}</td>
                       <td style={styles.td}>
                         {log.admin_name}
@@ -392,7 +422,7 @@ function AdminAuditLogs() {
                         </td>
                       </tr>
                     )}
-                  </>
+                  </Fragment>
                 ))
               )}
             </tbody>

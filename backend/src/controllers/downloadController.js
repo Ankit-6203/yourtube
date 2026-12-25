@@ -21,7 +21,7 @@ async function getUserDownloadPlan(userId) {
        AND s.start_date <= NOW()
        AND (s.end_date IS NULL OR s.end_date > NOW())
      ORDER BY
-       FIELD(p.name, 'Gold', 'Silver', 'Bronze', 'Free') DESC,
+       FIELD(p.name, 'Gold', 'Silver', 'Bronze', 'Free') ASC,
        s.end_date DESC
      LIMIT 1`,
     [userId]
@@ -145,9 +145,12 @@ exports.getDownloadHistory = async (req, res) => {
     let downloadQuery = `
       SELECT d.id, d.video_id, d.file_size_bytes,
              d.status, d.created_at, v.title,
-             v.thumbnail_url
+             v.thumbnail_url,
+             COALESCE(p.name, 'Free') AS plan_name
       FROM downloads d
       LEFT JOIN videos v ON v.id = d.video_id
+      LEFT JOIN subscriptions s ON s.id = d.subscription_id
+      LEFT JOIN plans p ON p.id = s.plan_id
       WHERE d.user_id = ?
     `;
 
@@ -396,28 +399,60 @@ exports.downloadVideo = async (req, res) => {
     connection.release();
     connection = null;
 
-    let statusUpdated = false;
-    let statusUpdateInProgress = false;
+    let statusUpdatePromise = null;
 
-    const updateStatus = async (status) => {
-      if (statusUpdated || statusUpdateInProgress) return;
+    const updateStatus = (status) => {
+      if (statusUpdatePromise) return statusUpdatePromise;
 
-      statusUpdateInProgress = true;
+      statusUpdatePromise = (async () => {
+        let statusConnection;
 
-      try {
-        await db.execute(
-          `UPDATE downloads
-           SET status = ?
-           WHERE id = ? AND user_id = ? AND status = 'requested'`,
-          [status, downloadId, userId]
-        );
+        try {
+          statusConnection = await db.getConnection();
+          await statusConnection.beginTransaction();
 
-        statusUpdated = true;
-      } catch (error) {
-        console.error("Download status update error:", error);
-      } finally {
-        statusUpdateInProgress = false;
-      }
+          const [result] = await statusConnection.execute(
+            `UPDATE downloads
+             SET status = ?
+             WHERE id = ? AND user_id = ? AND status = 'requested'`,
+            [status, downloadId, userId]
+          );
+
+          // Refund only once, when the download changes to failed.
+          if (status === "failed" && result.affectedRows === 1) {
+            await statusConnection.execute(
+              `UPDATE download_quotas q
+               INNER JOIN downloads d
+                 ON d.user_id = q.user_id
+                AND q.quota_date = DATE(d.created_at)
+               SET q.downloads_used = GREATEST(q.downloads_used - 1, 0)
+               WHERE d.id = ?
+                 AND d.user_id = ?`,
+              [downloadId, userId]
+            );
+          }
+
+          await statusConnection.commit();
+          return true;
+        } catch (error) {
+          if (statusConnection) {
+            try {
+              await statusConnection.rollback();
+            } catch (rollbackError) {
+              console.error("Download status rollback error:", rollbackError);
+            }
+          }
+
+          console.error("Download status update error:", error);
+          return false;
+        } finally {
+          if (statusConnection) {
+            statusConnection.release();
+          }
+        }
+      })();
+
+      return statusUpdatePromise;
     };
 
     res.on("finish", () => {

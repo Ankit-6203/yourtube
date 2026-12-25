@@ -14,7 +14,8 @@ const createStreamTicket = (req, res) => {
       {
         purpose: "video-stream",
         userId: req.user.id,
-        videoId: Number(req.params.id)
+        videoId: Number(req.params.id),
+        tokenVersion: req.user.tokenVersion
       },
       process.env.JWT_SECRET,
       { expiresIn: "2h" }
@@ -370,7 +371,7 @@ const streamVideo = async (req, res) => {
     const videoId = Number(req.params.id);
     const token = req.query.token;
 
-    if (!Number.isInteger(videoId) || videoId <= 0) {
+    if (!Number.isSafeInteger(videoId) || videoId <= 0) {
       return res.status(400).json({
         success: false,
         message: "Invalid video ID."
@@ -381,6 +382,15 @@ const streamVideo = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: "Video stream authorization is required."
+      });
+    }
+
+    if (!process.env.JWT_SECRET) {
+      console.error("JWT_SECRET is not configured.");
+
+      return res.status(500).json({
+        success: false,
+        message: "Streaming authorization is unavailable."
       });
     }
 
@@ -395,9 +405,13 @@ const streamVideo = async (req, res) => {
       });
     }
 
+    const userId = Number(decoded.userId);
+
     if (
       decoded.purpose !== "video-stream" ||
-      Number(decoded.videoId) !== videoId
+      Number(decoded.videoId) !== videoId ||
+      !Number.isSafeInteger(userId) ||
+      userId <= 0
     ) {
       return res.status(403).json({
         success: false,
@@ -405,8 +419,29 @@ const streamVideo = async (req, res) => {
       });
     }
 
+    // Recheck the account on every stream request.
+    const [users] = await db.execute(
+      `SELECT id, status, token_version
+       FROM users
+       WHERE id = ?`,
+      [userId]
+    );
+
+    if (
+      users.length === 0 ||
+      users[0].status === "blocked" ||
+      users[0].status === "deleted" ||
+      (decoded.tokenVersion ?? 0) !== users[0].token_version
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "Your account is not authorized to stream videos."
+      });
+    }
+
+    // Recheck publication status and required access level.
     const [videos] = await db.execute(
-      `SELECT video_url
+      `SELECT video_url, access_level
        FROM videos
        WHERE id = ? AND status = 'published'`,
       [videoId]
@@ -416,6 +451,59 @@ const streamVideo = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Video not found."
+      });
+    }
+
+    const planLevels = {
+      Free: 1,
+      Bronze: 2,
+      Silver: 3,
+      Gold: 4
+    };
+
+    const requiredLevel = planLevels[videos[0].access_level];
+
+    if (!requiredLevel) {
+      return res.status(500).json({
+        success: false,
+        message: "Invalid video access configuration."
+      });
+    }
+
+    // Recheck the user's currently valid subscription.
+    const [subscriptions] = await db.execute(
+      `SELECT p.name
+       FROM subscriptions s
+       INNER JOIN plans p ON p.id = s.plan_id
+       WHERE s.user_id = ?
+         AND s.status = 'active'
+         AND s.start_date <= NOW()
+         AND (s.end_date IS NULL OR s.end_date > NOW())
+       ORDER BY s.end_date DESC
+       LIMIT 1`,
+      [userId]
+    );
+
+    const userPlan = subscriptions.length > 0
+      ? subscriptions[0].name
+      : "Free";
+
+    const userLevel = planLevels[userPlan];
+
+    if (!userLevel) {
+      return res.status(500).json({
+        success: false,
+        message: "Invalid subscription plan."
+      });
+    }
+
+    if (userLevel < requiredLevel) {
+      return res.status(403).json({
+        success: false,
+        message: "Your subscription does not allow access to this video.",
+        requiredPlan: videos[0].access_level,
+        currentPlan: userPlan,
+        upgradeRequired: true
       });
     }
 
@@ -429,16 +517,37 @@ const streamVideo = async (req, res) => {
     // Local uploaded video.
     const filename = path.basename(videoUrl);
     const uploadDirectory = path.resolve(__dirname, "../../uploads");
-    const filePath = path.join(uploadDirectory, filename);
+    const filePath = path.resolve(uploadDirectory, filename);
 
-    if (path.dirname(filePath) !== uploadDirectory) {
+    if (
+      !filename ||
+      path.dirname(filePath) !== uploadDirectory
+    ) {
       return res.status(400).json({
         success: false,
         message: "Invalid video file path."
       });
     }
 
-    return streamLocalVideo(filePath, req, res);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({
+        success: false,
+        message: "Video file not found on the server."
+      });
+    }
+
+    // Resolve symlinks and ensure the actual file stays inside uploads.
+    const realUploadDirectory = await fs.promises.realpath(uploadDirectory);
+    const realFilePath = await fs.promises.realpath(filePath);
+
+    if (path.dirname(realFilePath) !== realUploadDirectory) {
+      return res.status(403).json({
+        success: false,
+        message: "Video file path is not permitted."
+      });
+    }
+
+    return streamLocalVideo(realFilePath, req, res);
 
   } catch (error) {
     console.error("Video streaming error:", error);

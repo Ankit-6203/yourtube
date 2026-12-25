@@ -51,7 +51,9 @@ const checkVideoAccess = async (req, res, next) => {
          AND s.status = 'active'
          AND s.start_date <= NOW()
          AND (s.end_date IS NULL OR s.end_date > NOW())
-       ORDER BY s.end_date DESC
+       ORDER BY
+         FIELD(p.name, 'Gold', 'Silver', 'Bronze', 'Free') ASC,
+         s.end_date DESC
        LIMIT 1`,
       [userId]
     );

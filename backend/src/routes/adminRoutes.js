@@ -10,6 +10,46 @@ const logAdminAction = require("../utils/adminAuditLogger");
 // All admin routes require authentication and admin role
 router.use(verifyToken, adminMiddleware);
 
+// Validate query parameters and pagination consistently.
+const readQueryText = (req, key, maxLength = 200) => {
+  const value = req.query[key];
+
+  if (value === undefined) return "";
+  if (typeof value !== "string") return null;
+
+  const normalized = value.trim();
+  return normalized.length > maxLength ? null : normalized;
+};
+
+const readPagination = (req, maxLimit = 100) => {
+  const rawPage = req.query.page;
+  const rawLimit = req.query.limit;
+
+  if (
+    (rawPage !== undefined &&
+      (typeof rawPage !== "string" || !/^\d+$/.test(rawPage))) ||
+    (rawLimit !== undefined &&
+      (typeof rawLimit !== "string" || !/^\d+$/.test(rawLimit)))
+  ) return null;
+
+  const page = rawPage === undefined ? 1 : Number(rawPage);
+  const requestedLimit = rawLimit === undefined ? 10 : Number(rawLimit);
+
+  if (
+    !Number.isSafeInteger(page) || page < 1 || page > 1000000 ||
+    !Number.isSafeInteger(requestedLimit) || requestedLimit < 1
+  ) return null;
+
+  const limit = Math.min(maxLimit, requestedLimit);
+  const offset = (page - 1) * limit;
+
+  if (!Number.isSafeInteger(offset)) return null;
+
+  return { page, limit, offset };
+};
+
+
+
 // ======================================
 // 1. GET ADMIN DASHBOARD STATISTICS
 // ======================================
@@ -155,10 +195,24 @@ router.get("/stats", async (req, res) => {
 // ======================================
 router.get("/users", async (req, res) => {
   try {
-    const search = (req.query.search || "").trim();
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
-    const offset = (page - 1) * limit;
+    const search = readQueryText(req, "search");
+
+    if (search === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid search parameter."
+      });
+    }
+    const pagination = readPagination(req, 100);
+
+    if (!pagination) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pagination parameters."
+      });
+    }
+
+    const { page, limit, offset } = pagination;
 
     let where = "WHERE status != 'deleted'";
     let values = [];
@@ -210,10 +264,24 @@ router.get("/users", async (req, res) => {
 // ======================================
 router.get("/users/deleted", async (req, res) => {
   try {
-    const search = (req.query.search || "").trim();
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
-    const offset = (page - 1) * limit;
+    const search = readQueryText(req, "search");
+
+    if (search === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid search parameter."
+      });
+    }
+    const pagination = readPagination(req, 100);
+
+    if (!pagination) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pagination parameters."
+      });
+    }
+
+    const { page, limit, offset } = pagination;
 
     let where = "WHERE status = 'deleted'";
     let values = [];
@@ -546,60 +614,95 @@ router.put("/users/:id/restore", async (req, res) => {
 // ======================================
 router.get("/activity", async (req, res) => {
   try {
-    const [users] = await db.query(`
+    const search = readQueryText(req, "search");
+    const pagination = readPagination(req, 50);
+
+    if (search === null || !pagination) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid search or pagination parameters."
+      });
+    }
+
+    const searchTerm = `%${search}%`;
+    const where = search
+      ? `WHERE (
+          u.username LIKE ?
+          OR u.email LIKE ?
+          OR CAST(u.id AS CHAR) LIKE ?
+        )`
+      : "";
+    const searchParams = search ? [searchTerm, searchTerm, searchTerm] : [];
+
+    const [countRows] = await db.query(
+      `SELECT COUNT(*) AS total FROM users u ${where}`,
+      searchParams
+    );
+
+    const total = Number(countRows[0]?.total) || 0;
+    const totalPages = Math.ceil(total / pagination.limit);
+
+    // Global summary is intentionally independent of the current page/search.
+    const [summaryRows] = await db.query(`
       SELECT
+        (SELECT COUNT(*) FROM users) AS total_users,
+        COUNT(*) AS total_attempts,
+        COALESCE(SUM(CASE WHEN login_status = 'success' THEN 1 ELSE 0 END), 0)
+          AS successful_logins,
+        COALESCE(SUM(CASE WHEN login_status = 'failed' THEN 1 ELSE 0 END), 0)
+          AS failed_logins
+      FROM login_history
+    `);
+
+    const summaryRow = summaryRows[0] || {};
+
+    const [users] = await db.query(
+      `SELECT
         u.id,
         u.username,
         u.email,
         u.role,
         u.status,
         u.created_at AS registration_date,
-
-        COUNT(lh.id) AS total_login_attempts,
-
-        SUM(
-          CASE
-            WHEN lh.login_status = 'success' THEN 1
-            ELSE 0
-          END
-        ) AS successful_logins,
-
-        SUM(
-          CASE
-            WHEN lh.login_status = 'failed' THEN 1
-            ELSE 0
-          END
-        ) AS failed_logins,
-
-        MAX(
-          CASE
-            WHEN lh.login_status = 'success' THEN lh.created_at
-            ELSE NULL
-          END
-        ) AS last_login
-
-      FROM users u
-
-      LEFT JOIN login_history lh
-        ON u.id = lh.user_id
-
-      GROUP BY
-        u.id,
-        u.username,
-        u.email,
-        u.role,
-        u.status,
-        u.created_at
-
-      ORDER BY u.id DESC
-    `);
+        COALESCE(lh.total_login_attempts, 0) AS total_login_attempts,
+        COALESCE(lh.successful_logins, 0) AS successful_logins,
+        COALESCE(lh.failed_logins, 0) AS failed_logins,
+        lh.last_login
+       FROM users u
+       LEFT JOIN (
+         SELECT
+           user_id,
+           COUNT(*) AS total_login_attempts,
+           SUM(CASE WHEN login_status = 'success' THEN 1 ELSE 0 END)
+             AS successful_logins,
+           SUM(CASE WHEN login_status = 'failed' THEN 1 ELSE 0 END)
+             AS failed_logins,
+           MAX(CASE WHEN login_status = 'success' THEN created_at ELSE NULL END)
+             AS last_login
+         FROM login_history
+         GROUP BY user_id
+       ) lh ON lh.user_id = u.id
+       ${where}
+       ORDER BY u.id DESC
+       LIMIT ? OFFSET ?`,
+      [...searchParams, pagination.limit, pagination.offset]
+    );
 
     res.json({
       success: true,
       count: users.length,
+      total,
+      page: pagination.page,
+      limit: pagination.limit,
+      totalPages,
+      summary: {
+        totalUsers: Number(summaryRow.total_users) || 0,
+        totalAttempts: Number(summaryRow.total_attempts) || 0,
+        successful: Number(summaryRow.successful_logins) || 0,
+        failed: Number(summaryRow.failed_logins) || 0
+      },
       users
     });
-
   } catch (error) {
     console.error("User activity summary error:", error);
 
@@ -682,11 +785,21 @@ router.get("/activity/:id", async (req, res) => {
 // ======================================
 router.get("/audit-logs", async (req, res) => {
   try {
-    const search = (req.query.search || "").trim();
-    const action = (req.query.action || "").trim();
-    const targetType = (req.query.targetType || "").trim();
-    const startDate = (req.query.startDate || "").trim();
-    const endDate = (req.query.endDate || "").trim();
+    const search = readQueryText(req, "search");
+    const action = readQueryText(req, "action", 80);
+    const targetType = readQueryText(req, "targetType", 50);
+    const startDate = readQueryText(req, "startDate", 10);
+    const endDate = readQueryText(req, "endDate", 10);
+
+    if (
+      search === null || action === null || targetType === null ||
+      startDate === null || endDate === null
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid audit log filter parameters."
+      });
+    }
 
     const isValidDate = (value) => {
       if (!value) return true;
@@ -712,12 +825,16 @@ router.get("/audit-logs", async (req, res) => {
     }
 
 
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(
-      50,
-      Math.max(1, parseInt(req.query.limit, 10) || 10)
-    );
-    const offset = (page - 1) * limit;
+    const pagination = readPagination(req, 50);
+
+    if (!pagination) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pagination parameters."
+      });
+    }
+
+    const { page, limit, offset } = pagination;
 
     const conditions = [];
     const params = [];
@@ -823,11 +940,21 @@ router.get("/audit-logs", async (req, res) => {
 // ======================================
 router.get("/audit-logs/export", async (req, res) => {
   try {
-    const search = (req.query.search || "").trim();
-    const action = (req.query.action || "").trim();
-    const targetType = (req.query.targetType || "").trim();
-    const startDate = (req.query.startDate || "").trim();
-    const endDate = (req.query.endDate || "").trim();
+    const search = readQueryText(req, "search");
+    const action = readQueryText(req, "action", 80);
+    const targetType = readQueryText(req, "targetType", 50);
+    const startDate = readQueryText(req, "startDate", 10);
+    const endDate = readQueryText(req, "endDate", 10);
+
+    if (
+      search === null || action === null || targetType === null ||
+      startDate === null || endDate === null
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid audit log filter parameters."
+      });
+    }
 
     const isValidDate = (value) => {
       if (!value) return true;
@@ -916,9 +1043,19 @@ router.get("/audit-logs/export", async (req, res) => {
        FROM admin_audit_logs al
        LEFT JOIN users u ON u.id = al.admin_id
        ${whereClause}
-       ORDER BY al.created_at DESC, al.id DESC`,
+       ORDER BY al.created_at DESC, al.id DESC
+       LIMIT 10001`,
       params
     );
+
+    const MAX_EXPORT_RECORDS = 10000;
+
+    if (logs.length > MAX_EXPORT_RECORDS) {
+      return res.status(400).json({
+        success: false,
+        message: "Export contains more than 10,000 records. Please narrow your date range or add filters."
+      });
+    }
 
     const escapeCsv = (value) => {
       let text = "";
@@ -1132,12 +1269,28 @@ router.get("/video-analytics", async (req, res) => {
 // ======================================
 router.get("/payments", async (req, res) => {
   try {
-    const search = (req.query.search || "").trim();
-    const status = (req.query.status || "").trim().toLowerCase();
+    const search = readQueryText(req, "search");
+    const rawStatus = readQueryText(req, "status", 30);
 
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
-    const offset = (page - 1) * limit;
+    if (search === null || rawStatus === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid payment search or status filter."
+      });
+    }
+
+    const status = rawStatus.toLowerCase();
+
+    const pagination = readPagination(req, 100);
+
+    if (!pagination) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pagination parameters."
+      });
+    }
+
+    const { page, limit, offset } = pagination;
 
     const allowedStatuses = ["created", "success", "failed", "refunded"];
 
@@ -1200,6 +1353,7 @@ router.get("/payments", async (req, res) => {
          p.order_id,
          p.payment_id,
          p.amount,
+         p.refunded_amount,
          p.currency,
          p.status,
          p.failure_reason,

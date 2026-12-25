@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 
@@ -25,7 +25,7 @@ function AdminVideos() {
 
   const [editing, setEditing] = useState(null);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
@@ -45,11 +45,15 @@ function AdminVideos() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    const timer = setTimeout(() => {
+      loadData();
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [loadData]);
 
   const filteredVideos = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -214,8 +218,8 @@ function AdminVideos() {
     container: {
       minHeight: "100vh",
       padding: "28px",
-      background: "#f3f4f6",
-      color: "#1f2937"
+      background: "#0f0f0f",
+      color: "#f4f4f5"
     },
     header: {
       display: "flex",
@@ -226,7 +230,7 @@ function AdminVideos() {
       marginBottom: "22px"
     },
     panel: {
-      background: "#fff",
+      background: "#18181b",
       padding: "20px",
       borderRadius: "12px",
       boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
@@ -240,10 +244,11 @@ function AdminVideos() {
     field: {
       width: "100%",
       padding: "10px",
-      border: "1px solid #d1d5db",
+      border: "1px solid #303038",
       borderRadius: "7px",
       boxSizing: "border-box",
-      background: "#fff"
+      background: "#18181b",
+      color: "#f4f4f5"
     },
     tableWrapper: {
       overflowX: "auto"
@@ -256,7 +261,7 @@ function AdminVideos() {
     cell: {
       textAlign: "left",
       padding: "12px",
-      borderBottom: "1px solid #e5e7eb",
+      borderBottom: "1px solid #303038",
       verticalAlign: "middle"
     },
     button: {
@@ -266,13 +271,13 @@ function AdminVideos() {
       cursor: "pointer",
       margin: "3px",
       color: "#fff",
-      background: "#2563eb"
+      background: "#ef233c"
     },
     secondaryButton: {
       padding: "9px 13px",
-      border: "1px solid #d1d5db",
+      border: "1px solid #303038",
       borderRadius: "7px",
-      background: "#fff",
+      background: "#18181b",
       cursor: "pointer"
     },
     modal: {
@@ -286,7 +291,7 @@ function AdminVideos() {
       padding: "16px"
     },
     modalContent: {
-      background: "#fff",
+      background: "#18181b",
       width: "100%",
       maxWidth: "620px",
       maxHeight: "90vh",
@@ -312,11 +317,11 @@ function AdminVideos() {
   };
 
   return (
-    <div style={styles.container}>
+    <div className="admin-videos" style={styles.container}>
       <div style={styles.header}>
         <div>
           <h1 style={{ margin: 0 }}>Video Management</h1>
-          <p style={{ color: "#6b7280" }}>
+          <p style={{ color: "#a1a1aa" }}>
             Manage videos, publishing status and subscription access.
           </p>
         </div>
@@ -338,13 +343,13 @@ function AdminVideos() {
       </div>
 
       {error && (
-        <div role="alert" style={{ ...styles.panel, color: "#b91c1c" }}>
+        <div role="alert" style={{ ...styles.panel, color: "#fda4af" }}>
           {error}
         </div>
       )}
 
       {message && (
-        <div role="status" style={{ ...styles.panel, color: "#166534" }}>
+        <div role="status" style={{ ...styles.panel, color: "#86efac" }}>
           {message}
         </div>
       )}
@@ -402,7 +407,7 @@ function AdminVideos() {
           </select>
         </div>
 
-        <p style={{ color: "#6b7280", marginBottom: 0 }}>
+        <p style={{ color: "#a1a1aa", marginBottom: 0 }}>
           Showing {filteredVideos.length} of {videos.length} videos
         </p>
       </div>
@@ -413,7 +418,7 @@ function AdminVideos() {
         ) : filteredVideos.length === 0 ? (
           <p>No videos match the selected filters.</p>
         ) : (
-          <div style={styles.tableWrapper}>
+          <div className="admin-table-scroll" style={styles.tableWrapper}>
             <table style={styles.table}>
               <thead>
                 <tr>
@@ -438,7 +443,7 @@ function AdminVideos() {
                     <td style={styles.cell}>{video.id}</td>
                     <td style={styles.cell}>
                       <strong>{video.title}</strong>
-                      <div style={{ color: "#6b7280", fontSize: "12px" }}>
+                      <div style={{ color: "#a1a1aa", fontSize: "12px" }}>
                         {video.duration_seconds || 0} seconds
                       </div>
                     </td>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 
@@ -10,16 +10,30 @@ function AdminComments() {
   const [error, setError] = useState("");
   const [actionLoading, setActionLoading] = useState(null);
   const [success, setSuccess] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState({
+    total: 0, pending: 0, reviewed: 0, dismissed: 0, actionTaken: 0
+  });
 
   const navigate = useNavigate();
 
-  const fetchReports = async () => {
+  const fetchReports = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
 
-      const response = await api.get("/admin/comments/reports");
+      const response = await api.get("/admin/comments/reports", {
+        params: { search: search.trim(), status: statusFilter, page, limit: 10 }
+      });
+
       setReports(response.data.reports || []);
+      setCounts(response.data.counts || {
+        total: 0, pending: 0, reviewed: 0, dismissed: 0, actionTaken: 0
+      });
+      setTotal(Number(response.data.total) || 0);
+      setTotalPages(Number(response.data.totalPages) || 0);
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -28,11 +42,12 @@ function AdminComments() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [search, statusFilter, page]);
 
   useEffect(() => {
-    fetchReports();
-  }, []);
+    const timer = setTimeout(fetchReports, 350);
+    return () => clearTimeout(timer);
+  }, [fetchReports]);
 
   const updateStatus = async (report, status) => {
     if (actionLoading !== null) return;
@@ -71,47 +86,6 @@ function AdminComments() {
     }
   };
 
-  const filteredReports = useMemo(() => {
-    const value = search.trim().toLowerCase();
-
-    return reports.filter((report) => {
-      const matchesStatus =
-        statusFilter === "all" || report.status === statusFilter;
-
-      const searchableText = [
-        report.report_id,
-        report.comment_id,
-        report.reporter_name,
-        report.comment_owner,
-        report.video_title,
-        report.comment_text,
-        report.reason,
-        report.details
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-
-      return matchesStatus && searchableText.includes(value);
-    });
-  }, [reports, search, statusFilter]);
-
-  const counts = useMemo(() => {
-    return reports.reduce(
-      (result, report) => {
-        result.total += 1;
-
-        if (report.status === "pending") result.pending += 1;
-        if (report.status === "reviewed") result.reviewed += 1;
-        if (report.status === "dismissed") result.dismissed += 1;
-        if (report.status === "action_taken") result.actionTaken += 1;
-
-        return result;
-      },
-      { total: 0, pending: 0, reviewed: 0, dismissed: 0, actionTaken: 0 }
-    );
-  }, [reports]);
-
   const formatDate = (date) => {
     if (!date) return "-";
 
@@ -123,7 +97,7 @@ function AdminComments() {
   };
 
   return (
-    <div style={styles.container}>
+    <div className="admin-comments" style={styles.container}>
       <div style={styles.header}>
         <div>
           <h1 style={styles.heading}>Reported Comments</h1>
@@ -170,13 +144,13 @@ function AdminComments() {
             type="text"
             placeholder="Search comments, users, video or reason..."
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => { setSearch(event.target.value); setPage(1); }}
           />
 
           <select
             style={styles.select}
             value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value)}
+            onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}
           >
             <option value="all">All Reports</option>
             <option value="pending">Pending</option>
@@ -188,11 +162,11 @@ function AdminComments() {
 
         {loading ? (
           <p style={styles.info}>Loading reports...</p>
-        ) : filteredReports.length === 0 ? (
+        ) : reports.length === 0 ? (
           <p style={styles.info}>No matching reports found.</p>
         ) : (
           <div style={styles.reportList}>
-            {filteredReports.map((report) => (
+            {reports.map((report) => (
               <article key={report.report_id} style={styles.reportCard}>
                 <div style={styles.reportHeader}>
                   <div>
@@ -273,8 +247,30 @@ function AdminComments() {
 
         {!loading && (
           <p style={styles.footer}>
-            Showing {filteredReports.length} of {reports.length} reports.
+            Showing {reports.length} of {total} matching reports.
           </p>
+        )}
+
+        {!loading && totalPages > 1 && (
+          <div style={styles.pagination}>
+            <button
+              style={styles.secondaryButton}
+              disabled={page <= 1}
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+            >
+              Previous
+            </button>
+            <span style={styles.pageText}>
+              Page {page} of {totalPages}
+            </span>
+            <button
+              style={styles.secondaryButton}
+              disabled={page >= totalPages}
+              onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+            >
+              Next
+            </button>
+          </div>
         )}
       </div>
     </div>
@@ -301,10 +297,10 @@ function Detail({ label, value }) {
 
 function getStatusStyle(status) {
   const statusStyles = {
-    pending: { background: "#fef3c7", color: "#92400e" },
-    reviewed: { background: "#dbeafe", color: "#1e40af" },
-    dismissed: { background: "#f3f4f6", color: "#374151" },
-    action_taken: { background: "#dcfce7", color: "#166534" }
+    pending: { background: "#3a2b12", color: "#fcd34d" },
+    reviewed: { background: "#172b45", color: "#93c5fd" },
+    dismissed: { background: "#27272a", color: "#d4d4d8" },
+    action_taken: { background: "#123322", color: "#86efac" }
   };
 
   return statusStyles[status] || statusStyles.pending;
@@ -313,9 +309,9 @@ function getStatusStyle(status) {
 const styles = {
   container: {
     minHeight: "100vh",
-    background: "#f3f4f6",
+    background: "#0f0f0f",
     padding: "30px",
-    color: "#1f2937"
+    color: "#f4f4f5"
   },
   header: {
     display: "flex",
@@ -326,10 +322,10 @@ const styles = {
     marginBottom: "25px"
   },
   heading: { fontSize: "30px", margin: 0 },
-  subtitle: { color: "#6b7280", marginTop: "7px" },
+  subtitle: { color: "#a1a1aa", marginTop: "7px" },
   headerActions: { display: "flex", gap: "10px", flexWrap: "wrap" },
   primaryButton: {
-    background: "#2563eb",
+    background: "#ef233c",
     color: "#fff",
     border: "none",
     padding: "11px 17px",
@@ -351,15 +347,15 @@ const styles = {
     marginBottom: "25px"
   },
   statCard: {
-    background: "#fff",
+    background: "#18181b",
     padding: "20px",
     borderRadius: "10px",
     boxShadow: "0 2px 8px rgba(0,0,0,0.05)"
   },
-  statTitle: { color: "#6b7280", margin: 0 },
+  statTitle: { color: "#a1a1aa", margin: 0 },
   statValue: { fontSize: "27px", margin: "12px 0 0" },
   section: {
-    background: "#fff",
+    background: "#18181b",
     padding: "22px",
     borderRadius: "10px",
     boxShadow: "0 2px 8px rgba(0,0,0,0.05)"
@@ -375,19 +371,19 @@ const styles = {
     flex: "1",
     minWidth: "230px",
     padding: "11px",
-    border: "1px solid #d1d5db",
+    border: "1px solid #303038",
     borderRadius: "6px"
   },
   select: {
     minWidth: "170px",
     padding: "11px",
-    border: "1px solid #d1d5db",
+    border: "1px solid #303038",
     borderRadius: "6px",
-    background: "#fff"
+    background: "#18181b"
   },
   reportList: { display: "grid", gap: "18px" },
   reportCard: {
-    border: "1px solid #e5e7eb",
+    border: "1px solid #303038",
     borderRadius: "9px",
     padding: "18px"
   },
@@ -398,7 +394,7 @@ const styles = {
     gap: "12px",
     flexWrap: "wrap"
   },
-  meta: { color: "#6b7280", fontSize: "13px", margin: "6px 0" },
+  meta: { color: "#a1a1aa", fontSize: "13px", margin: "6px 0" },
   status: {
     padding: "6px 10px",
     borderRadius: "5px",
@@ -407,14 +403,14 @@ const styles = {
     textTransform: "capitalize"
   },
   commentBox: {
-    background: "#f9fafb",
+    background: "#202027",
     borderLeft: "4px solid #64748b",
     padding: "12px",
     margin: "15px 0"
   },
   commentLabel: {
     fontSize: "12px",
-    color: "#6b7280",
+    color: "#a1a1aa",
     fontWeight: "bold",
     margin: "0 0 8px"
   },
@@ -424,10 +420,10 @@ const styles = {
     gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
     gap: "15px"
   },
-  detailLabel: { color: "#6b7280", fontSize: "12px" },
+  detailLabel: { color: "#a1a1aa", fontSize: "12px" },
   detailValue: { margin: "5px 0 0", overflowWrap: "anywhere" },
   additionalDetails: {
-    background: "#fffbeb",
+    background: "#302515",
     padding: "12px",
     borderRadius: "6px",
     marginTop: "15px"
@@ -439,7 +435,7 @@ const styles = {
     marginTop: "18px"
   },
   reviewButton: {
-    background: "#2563eb",
+    background: "#ef233c",
     color: "#fff",
     border: "none",
     borderRadius: "6px",
@@ -464,25 +460,30 @@ const styles = {
   },
   info: {
     padding: "15px",
-    background: "#f9fafb",
+    background: "#202027",
     borderRadius: "7px",
-    color: "#6b7280"
+    color: "#a1a1aa"
   },
   error: {
     padding: "14px",
-    background: "#fee2e2",
-    color: "#991b1b",
+    background: "#3a1820",
+    color: "#fda4af",
     borderRadius: "7px",
     marginBottom: "15px"
   },
   success: {
     padding: "14px",
-    background: "#dcfce7",
-    color: "#166534",
+    background: "#123322",
+    color: "#86efac",
     borderRadius: "7px",
     marginBottom: "15px"
   },
-  footer: { color: "#6b7280", fontSize: "13px", marginTop: "18px" }
+  footer: { color: "#a1a1aa", fontSize: "13px", marginTop: "18px" },
+  pagination: {
+    display: "flex", justifyContent: "center", alignItems: "center",
+    gap: "14px", marginTop: "20px", flexWrap: "wrap"
+  },
+  pageText: { color: "#a1a1aa", fontSize: "14px" }
 };
 
 export default AdminComments;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ThumbsUp,
@@ -16,6 +16,14 @@ function VideoDetails() {
   const [video, setVideo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [videoReactionCounts, setVideoReactionCounts] = useState({
+    likes: 0,
+    dislikes: 0
+  });
+  const [videoUserReaction, setVideoUserReaction] = useState(null);
+  const [videoReactionLoading, setVideoReactionLoading] = useState(false);
+  const [, setVideoReactionError] = useState("");
+
 
   const [quota, setQuota] = useState(null);
   const [downloading, setDownloading] = useState(false);
@@ -49,18 +57,88 @@ function VideoDetails() {
     fetchVideo();
   }, [id]);
 
-  const fetchQuota = async () => {
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadReactions = async () => {
+      setVideoUserReaction(null);
+      setVideoReactionError("");
+
+      try {
+        const response = await api.get(`/videos/${id}/reactions`);
+        if (cancelled) return;
+
+        setVideoReactionCounts({
+          likes: response.data.likes,
+          dislikes: response.data.dislikes
+        });
+
+        if (localStorage.getItem("token")) {
+          const mine = await api.get(`/videos/${id}/reactions/me`);
+          if (!cancelled) {
+            setVideoUserReaction(mine.data.user_reaction);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setVideoReactionError(
+            err.response?.data?.message || "Unable to load reactions."
+          );
+        }
+      }
+    };
+
+    loadReactions();
+    return () => { cancelled = true; };
+  }, [id]);
+
+  const handleVideoReaction = async (reaction) => {
+    if (!localStorage.getItem("token")) {
+      setVideoReactionError("Please log in to like or dislike this video.");
+      return;
+    }
+
+    if (videoReactionLoading) return;
+
+    try {
+      setVideoReactionLoading(true);
+      setVideoReactionError("");
+
+      const response = await api.post(`/videos/${id}/reactions`, {
+        reaction
+      });
+
+      setVideoReactionCounts({
+        likes: response.data.likes,
+        dislikes: response.data.dislikes
+      });
+      setVideoUserReaction(response.data.user_reaction);
+    } catch (err) {
+      setVideoReactionError(
+        err.response?.data?.message || "Unable to update reaction."
+      );
+    } finally {
+      setVideoReactionLoading(false);
+    }
+  };
+
+  const fetchQuota = useCallback(async () => {
     try {
       const response = await api.get("/downloads/quota");
       setQuota(response.data);
     } catch (err) {
       console.error("Download quota loading error:", err);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchQuota();
-  }, []);
+    const timer = setTimeout(() => {
+      fetchQuota();
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [fetchQuota]);
 
   const handleDownload = async () => {
     try {
@@ -130,7 +208,7 @@ function VideoDetails() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-950 p-10 text-center text-white">
+      <div className="min-h-screen bg-[#09090d] p-10 text-center text-white">
         Loading video...
       </div>
     );
@@ -138,7 +216,7 @@ function VideoDetails() {
 
   if (error || !video) {
     return (
-      <div className="min-h-screen bg-gray-950 p-10 text-center text-white">
+      <div className="min-h-screen bg-[#09090d] p-10 text-center text-white">
         <p className="mb-5 text-red-400">
           {error || "Video not found."}
         </p>
@@ -154,11 +232,11 @@ function VideoDetails() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-950 px-4 py-8 text-white md:px-10">
+    <div className="min-h-screen bg-[#09090d] px-4 py-8 text-white md:px-10">
 
       <button
         onClick={() => navigate("/videos")}
-        className="mb-6 flex items-center gap-2 text-gray-300 hover:text-white"
+        className="mb-6 flex items-center gap-2 text-slate-300 hover:text-white"
       >
         <ArrowLeft size={20} />
         Back to Videos
@@ -175,11 +253,11 @@ function VideoDetails() {
               controls
               playsInline
               className="aspect-video w-full"
-            >
+             preload="metadata">
               Your browser does not support video playback.
             </video>
           ) : (
-            <div className="flex aspect-video flex-col items-center justify-center text-gray-400">
+            <div className="flex aspect-video flex-col items-center justify-center text-slate-400">
               <Video size={60} />
               <p className="mt-3">Video URL is not available.</p>
             </div>
@@ -199,7 +277,7 @@ function VideoDetails() {
                 {video.username || video.channel_name || "YourTube Creator"}
               </p>
 
-              <p className="mt-1 text-sm text-gray-400">
+              <p className="mt-1 text-sm text-slate-400">
                 {video.category_name || "Uncategorized"}
               </p>
             </div>
@@ -207,35 +285,45 @@ function VideoDetails() {
             <div className="flex gap-3">
 
               <button
-                disabled
-                title="Like feature will be connected next"
-                className="flex items-center gap-2 rounded-full bg-gray-800 px-5 py-3 opacity-70"
+                onClick={() => handleVideoReaction("like")}
+                disabled={videoReactionLoading}
+                aria-pressed={videoUserReaction === "like"}
+                className={`flex items-center gap-2 rounded-full px-5 py-3 transition ${
+                  videoUserReaction === "like"
+                    ? "bg-green-600 text-white"
+                    : "bg-white/10 hover:bg-white/15"
+                } disabled:opacity-50`}
               >
                 <ThumbsUp size={18} />
-                Like
+                Like {videoReactionCounts.likes}
               </button>
 
               <button
-                disabled
-                title="Dislike feature will be connected next"
-                className="flex items-center gap-2 rounded-full bg-gray-800 px-5 py-3 opacity-70"
+                onClick={() => handleVideoReaction("dislike")}
+                disabled={videoReactionLoading}
+                aria-pressed={videoUserReaction === "dislike"}
+                className={`flex items-center gap-2 rounded-full px-5 py-3 transition ${
+                  videoUserReaction === "dislike"
+                    ? "bg-red-600 text-white"
+                    : "bg-white/10 hover:bg-white/15"
+                } disabled:opacity-50`}
               >
                 <ThumbsDown size={18} />
-                Dislike
+                Dislike {videoReactionCounts.dislikes}
               </button>
 
             </div>
           </div>
 
           {/* Download section */}
-          <div className="mt-6 rounded-xl border border-gray-800 bg-gray-900 p-5">
+          <div className="mt-6 rounded-xl border border-white/10 bg-[#14141a] p-5">
 
             <h2 className="mb-3 text-lg font-semibold">
               Download Video
             </h2>
 
             {quota && (
-              <div className="mb-4 text-sm text-gray-300">
+              <div className="mb-4 text-sm text-slate-300">
                 <p>
                   Current Plan:{" "}
                   <span className="font-semibold text-white">
@@ -294,10 +382,10 @@ function VideoDetails() {
           </div>
 
           {/* Description */}
-          <div className="mt-6 rounded-xl bg-gray-900 p-5">
+          <div className="mt-6 rounded-xl bg-[#14141a] p-5">
             <h2 className="mb-3 font-semibold">Description</h2>
 
-            <p className="whitespace-pre-wrap text-gray-300">
+            <p className="whitespace-pre-wrap text-slate-300">
               {video.description || "No description available."}
             </p>
           </div>

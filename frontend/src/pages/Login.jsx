@@ -29,7 +29,6 @@ function Login() {
     try {
       const response = await api.post("/auth/login", form);
 
-      console.log("LOGIN RESPONSE:", response.data);
 
       // Support common response structures
       const token =
@@ -56,14 +55,62 @@ function Login() {
         localStorage.setItem("user", JSON.stringify(user));
       }
 
-      console.log(
-        "Token saved:",
-        Boolean(localStorage.getItem("token"))
-      );
+      // Generate a persistent random device identity for this browser.
+      let deviceToken = localStorage.getItem("yourtube_device_token");
 
-      setMessage("Login successful!");
+      if (!deviceToken) {
+        const randomBytes = new Uint8Array(32);
+        window.crypto.getRandomValues(randomBytes);
 
-      navigate("/dashboard");
+        deviceToken = Array.from(randomBytes)
+          .map((byte) => byte.toString(16).padStart(2, "0"))
+          .join("");
+
+        localStorage.setItem("yourtube_device_token", deviceToken);
+      }
+
+      const userAgent = navigator.userAgent || "";
+      const platform = navigator.platform || "Unknown platform";
+
+      const browserName =
+        /Edg\//.test(userAgent) ? "Edge" :
+        /Chrome\//.test(userAgent) ? "Chrome" :
+        /Firefox\//.test(userAgent) ? "Firefox" :
+        /Safari\//.test(userAgent) ? "Safari" : "Browser";
+
+      const deviceName = `${platform} - ${browserName}`.slice(0, 255);
+
+      let deviceRegistrationWarning = "";
+
+      try {
+        await api.post("/users/devices/register", {
+          deviceToken,
+          deviceName
+        });
+
+        localStorage.setItem("yourtube_device_trusted", "true");
+      } catch (deviceError) {
+        localStorage.setItem("yourtube_device_trusted", "false");
+
+        const reason =
+          deviceError.response?.data?.message ||
+          "Device registration could not be completed.";
+
+        deviceRegistrationWarning =
+          `Login successful, but this device was not registered. ${reason} ` +
+          "Open Settings, revoke an old device if needed, then log in again.";
+
+        console.warn("Device registration warning:", reason);
+      }
+
+      if (deviceRegistrationWarning) {
+        setMessage(deviceRegistrationWarning);
+        window.alert(deviceRegistrationWarning);
+      } else {
+        setMessage("Login successful!");
+      }
+
+      navigate("/");
 
     } catch (error) {
       console.error(
@@ -81,9 +128,10 @@ function Login() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-100 px-4">
-      <div className="bg-white w-full max-w-md p-8 rounded-2xl shadow-lg">
+    <div className="auth-page min-h-screen flex items-center justify-center bg-slate-100 px-4">
+      <div className="auth-card bg-white w-full max-w-md p-8 rounded-2xl shadow-lg">
 
+        <span className="auth-eyebrow">WELCOME BACK</span>
         <h1 className="text-3xl font-bold text-center text-blue-600">
           Yourtube
         </h1>
@@ -110,6 +158,7 @@ function Login() {
               onChange={handleChange}
               placeholder="Enter your email"
               required
+              maxLength={150}
               className="w-full border rounded-lg px-4 py-3 outline-blue-500"
             />
           </div>
@@ -126,6 +175,7 @@ function Login() {
               onChange={handleChange}
               placeholder="Enter your password"
               required
+              maxLength={72}
               className="w-full border rounded-lg px-4 py-3 outline-blue-500"
             />
           </div>

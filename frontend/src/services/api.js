@@ -14,6 +14,12 @@ api.interceptors.request.use(
       config.headers.Authorization = `Bearer ${token}`;
     }
 
+    const deviceToken = localStorage.getItem("yourtube_device_token");
+
+    if (deviceToken) {
+      config.headers["X-Device-Token"] = deviceToken;
+    }
+
     return config;
   },
   (error) => {

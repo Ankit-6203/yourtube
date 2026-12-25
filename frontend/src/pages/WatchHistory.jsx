@@ -118,10 +118,10 @@ function WatchHistory() {
 
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="watch-history-page min-h-screen bg-[#0f0f0f] text-white">
 
       {/* Navbar */}
-      <nav className="bg-white shadow-sm px-6 py-5">
+      <nav className="watch-history-topbar bg-[#181818] px-6 py-5">
         <div className="max-w-6xl mx-auto flex justify-between items-center">
 
           <Link
@@ -142,7 +142,7 @@ function WatchHistory() {
       </nav>
 
 
-      <main className="max-w-6xl mx-auto px-6 py-10">
+      <main className="watch-history-content max-w-6xl mx-auto px-6 py-10">
 
         {/* Page heading */}
         <div className="flex items-center gap-3 mb-8">
@@ -221,7 +221,7 @@ function WatchHistory() {
 
               <div
                 key={item.id}
-                className="bg-white rounded-xl shadow-sm overflow-hidden"
+                className="watch-history-video-card bg-[#181818] rounded-xl shadow-sm overflow-hidden"
               >
 
                 <div className="flex flex-col sm:flex-row">
@@ -234,8 +234,7 @@ function WatchHistory() {
                       <img
                         src={thumbnail}
                         alt={item.title}
-                        className="w-full h-48 sm:h-full object-cover"
-                      />
+                        className="w-full h-48 sm:h-full object-cover" decoding="async" loading="lazy" />
 
                     ) : (
 

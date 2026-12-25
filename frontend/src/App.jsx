@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   Routes,
   Route,
@@ -13,31 +13,48 @@ import {
   Users,
   Video,
   Search,
-  Clock
+  Menu,
+  X,
+  Plus,
+  Compass,
+  History,
+  Download,
+  ListVideo,
+  LayoutDashboard,
+  UserRound,
+  LogIn
 } from "lucide-react";
 
-import Register from "./pages/Register";
-import Login from "./pages/Login";
-import Dashboard from "./pages/Dashboard";
-import Profile from "./pages/Profile";
-import Settings from "./pages/Settings";
-import AdminUpload from "./pages/AdminUpload";
-import AdminVideos from "./pages/AdminVideos";
-import Videos from "./pages/Videos";
-import VideoPlayer from "./pages/VideoPlayer";
-import Plans from "./pages/Plans";
-import WatchHistory from "./pages/WatchHistory";
-import DownloadHistory from "./pages/DownloadHistory";
-import PaymentHistory from "./pages/PaymentHistory";
-import AdminDashboard from "./pages/AdminDashboard";
-import AdminUsers from "./pages/AdminUsers";
-import AdminActivity from "./pages/AdminActivity";
-import AdminComments from "./pages/AdminComments";
-import AdminAuditLogs from "./pages/AdminAuditLogs";
-import AdminPayments from "./pages/AdminPayments";
+// Route-based lazy loading
+const Register = lazy(() => import("./pages/Register"));
+const Login = lazy(() => import("./pages/Login"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Profile = lazy(() => import("./pages/Profile"));
+const Settings = lazy(() => import("./pages/Settings"));
+const AdminUpload = lazy(() => import("./pages/AdminUpload"));
+const AdminVideos = lazy(() => import("./pages/AdminVideos"));
+const Videos = lazy(() => import("./pages/Videos"));
+const VideoPlayer = lazy(() => import("./pages/VideoPlayer"));
+const Plans = lazy(() => import("./pages/Plans"));
+const WatchHistory = lazy(() => import("./pages/WatchHistory"));
+const DownloadHistory = lazy(() => import("./pages/DownloadHistory"));
+const PaymentHistory = lazy(() => import("./pages/PaymentHistory"));
+const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+const AdminUsers = lazy(() => import("./pages/AdminUsers"));
+const AdminActivity = lazy(() => import("./pages/AdminActivity"));
+const AdminComments = lazy(() => import("./pages/AdminComments"));
+const AdminAuditLogs = lazy(() => import("./pages/AdminAuditLogs"));
+const AdminPayments = lazy(() => import("./pages/AdminPayments"));
+const Channel = lazy(() => import("./pages/Channel"));
+const MyChannel = lazy(() => import("./pages/MyChannel"));
+const Subscriptions = lazy(() => import("./pages/Subscriptions"));
+const Playlists = lazy(() => import("./pages/Playlists"));
+const PlaylistDetails = lazy(() => import("./pages/PlaylistDetails"));
 
 
 import api from "./services/api";
+import { initializeTheme, getThemePreference } from "./utils/theme";
+import NotificationCenter from "./components/NotificationCenter";
 
 
 
@@ -73,6 +90,7 @@ function AdminRoute({ children }) {
   return children;
 }
 
+
 function Home() {
   const [videos, setVideos] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -80,8 +98,28 @@ function Home() {
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  const toggleSidebar = () => {
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      setSidebarOpen((open) => !open);
+    } else {
+      setSidebarCollapsed((collapsed) => !collapsed);
+    }
+  };
 
   const navigate = useNavigate();
+  const isLoggedIn = Boolean(localStorage.getItem("token"));
+
+  let currentUser = null;
+  try {
+    currentUser = JSON.parse(localStorage.getItem("user") || "null");
+  } catch {
+    currentUser = null;
+  }
+
+  const isAdmin = currentUser?.role === "admin";
 
   useEffect(() => {
     const fetchHomeData = async () => {
@@ -90,357 +128,389 @@ function Home() {
           api.get("/videos"),
           api.get("/videos/categories")
         ]);
-
         setVideos(videoResponse.data.videos || []);
         setCategories(categoryResponse.data.categories || []);
-
       } catch (err) {
         console.error("Homepage loading error:", err);
         setError("Unable to load recommended videos.");
-
       } finally {
         setLoading(false);
       }
     };
-
     fetchHomeData();
   }, []);
 
   const filteredVideos = videos.filter((video) => {
     const matchesSearch =
       video.title?.toLowerCase().includes(search.toLowerCase());
-
     const matchesCategory =
       selectedCategory === "All" ||
       video.category_name === selectedCategory;
-
     return matchesSearch && matchesCategory;
   });
 
+  const categoryList = [
+    "All",
+    ...categories.map((category) => category.name)
+  ].filter((value, index, array) => array.indexOf(value) === index);
+
+  const getMediaUrl = (url) => {
+    if (!url) return "";
+    return url.startsWith("/uploads/")
+      ? `http://localhost:5001${url}`
+      : url;
+  };
+
+  const formatHomeDuration = (seconds) => {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const remainingSeconds = total % 60;
+
+    if (hours > 0) {
+      return `${hours}:${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
+    }
+
+    return `${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
+  };
+
+  const sidebarLinkClass = "home-sidebar-link";
+
   return (
-    <div className="min-h-screen bg-gray-50">
-
-      {/* Navbar */}
-      <nav className="sticky top-0 z-20 flex items-center justify-between bg-white px-6 py-4 shadow-sm">
-
-        <Link to="/" className="flex items-center gap-2">
-          <PlayCircle size={32} className="text-red-600" />
-
-          <h1 className="text-2xl font-bold text-gray-900">
-            YourTube
-          </h1>
-        </Link>
-
-        <div className="hidden items-center gap-6 md:flex">
-          <Link to="/" className="hover:text-red-600">
-            Home
-          </Link>
-
-          <Link to="/videos" className="hover:text-red-600">
-            Videos
-          </Link>
-
-          <Link to="/plans" className="hover:text-red-600">
-            Plans
-          </Link>
-
-          <Link to="/watch-history" className="hover:text-red-600">
-            History
-          </Link>
-
-          <Link to="/download-history" className="hover:text-red-600">
-            Download History
-          </Link>
-
-          <Link to="/login" className="hover:text-red-600">
-            Login
-          </Link>
-
-          <Link
-            to="/register"
-            className="rounded-full bg-red-600 px-5 py-2 text-white hover:bg-red-700"
-          >
-            Sign Up
-          </Link>
-        </div>
-      </nav>
-
-
-      {/* Hero Section */}
-      <section className="bg-white px-6 py-16 text-center">
-
-        <h2 className="text-4xl font-bold text-gray-900 md:text-6xl">
-          Watch. Share.
-          <span className="text-red-600"> Create.</span>
-        </h2>
-
-        <p className="mx-auto mt-5 max-w-2xl text-lg text-gray-600">
-          Discover amazing videos, explore new creators and
-          enjoy your favourite content with YourTube.
-        </p>
-
-
-        {/* Search Bar */}
-        <div className="mx-auto mt-8 flex max-w-xl items-center overflow-hidden rounded-full border bg-gray-50 shadow-sm">
-
-          <Search className="ml-4 text-gray-500" size={22} />
-
-          <input
-            type="text"
-            placeholder="Search videos..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-transparent px-4 py-3 outline-none"
-          />
-
+    <div className="home-page home-redesign">
+      <header className="home-topbar">
+        <div className="home-topbar-left">
           <button
-            onClick={() => navigate("/videos")}
-            className="bg-red-600 px-6 py-3 text-white hover:bg-red-700"
+            type="button"
+            className="home-menu-button"
+            aria-label="Toggle navigation"
+            onClick={toggleSidebar}
           >
-            Search
+            {sidebarOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
 
+          <Link to="/" className="home-brand">
+            <PlayCircle size={31} strokeWidth={2.5} />
+            <span>YourTube</span>
+          </Link>
         </div>
 
+        <form
+          className="home-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const query = search.trim();
+            navigate(query ? `/videos?search=${encodeURIComponent(query)}` : "/videos");
+          }}
+        >
+          <div className="home-search-input-wrap">
+            <Search size={19} />
+            <input
+              type="search"
+              placeholder="Search videos"
+              aria-label="Search videos"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+          <button type="submit" aria-label="Search">
+            <Search size={19} />
+          </button>
+        </form>
 
-        {/* Hero Buttons */}
-        <div className="mt-7 flex flex-wrap justify-center gap-4">
-
-          <Link
-            to="/videos"
-            className="rounded-full bg-red-600 px-7 py-3 font-semibold text-white hover:bg-red-700"
-          >
-            Explore Videos
-          </Link>
-
-          <Link
-            to="/register"
-            className="rounded-full border border-gray-300 px-7 py-3 font-semibold hover:bg-gray-100"
-          >
-            Create Account
-          </Link>
-
+        <div className="home-topbar-actions">
+          <NotificationCenter />
+          {isLoggedIn && isAdmin && (
+            <Link to="/admin/upload" className="home-create-button">
+              <Plus size={19} />
+              <span>Create</span>
+            </Link>
+          )}
+          {!isLoggedIn && (
+            <Link to="/login" className="home-login-button" aria-label="Sign in to YourTube">
+              <LogIn size={18} />
+              <span>Sign in</span>
+            </Link>
+          )}
+          {isLoggedIn && (
+            <Link to="/dashboard" className="home-avatar-button" aria-label="Dashboard">
+              <UserRound size={19} />
+              <span>Dashboard</span>
+            </Link>
+          )}
         </div>
-      </section>
+      </header>
 
+      {sidebarOpen && (
+        <button
+          type="button"
+          className="home-sidebar-backdrop"
+          aria-label="Close navigation"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
 
-      {/* Recommended Videos */}
-      <section className="mx-auto max-w-7xl px-6 py-12">
+      <div className="home-layout">
+        <aside className={`home-sidebar ${sidebarOpen ? "is-open" : ""} ${sidebarCollapsed ? "is-collapsed" : ""}`}>
+          <nav className="home-sidebar-nav" aria-label="Main navigation">
+            <Link to="/" className={`${sidebarLinkClass} active`} onClick={() => setSidebarOpen(false)}>
+              <Compass size={21} /><span>Home</span>
+            </Link>
+            <Link to="/videos" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+              <PlayCircle size={21} /><span>Explore videos</span>
+            </Link>
+            {!isLoggedIn && (
+              <Link to="/login" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+                <LogIn size={21} /><span>Login / Sign in</span>
+              </Link>
+            )}
+            {isLoggedIn && (
+              <Link to="/subscriptions" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+                <Users size={21} /><span>Subscriptions</span>
+              </Link>
+            )}
 
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div className="home-sidebar-divider" />
+            <p className="home-sidebar-heading">You</p>
 
-          <h2 className="text-2xl font-bold text-gray-900">
-            Recommended Videos
-          </h2>
+            {isLoggedIn && (
+              <Link to="/my-channel" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+                <UserRound size={21} /><span>Your channel</span>
+              </Link>
+            )}
+            <Link to="/playlists" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+              <ListVideo size={21} /><span>Playlists</span>
+            </Link>
+            {isLoggedIn && (
+              <Link to="/watch-history" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+                <History size={21} /><span>History</span>
+              </Link>
+            )}
+            {isLoggedIn && (
+              <Link to="/download-history" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+                <Download size={21} /><span>Downloads</span>
+              </Link>
+            )}
 
-          <Link
-            to="/videos"
-            className="font-semibold text-red-600 hover:underline"
-          >
-            View All
-          </Link>
+            <div className="home-sidebar-divider" />
+            <p className="home-sidebar-heading">YourTube</p>
 
-        </div>
+            <Link to="/plans" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+              <PlayCircle size={21} /><span>Membership plans</span>
+            </Link>
+            {isLoggedIn && (
+              <Link to="/dashboard" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+                <LayoutDashboard size={21} /><span>Dashboard</span>
+              </Link>
+            )}
+            {isLoggedIn && isAdmin && (
+              <Link to="/admin/dashboard" className={sidebarLinkClass} onClick={() => setSidebarOpen(false)}>
+                <LayoutDashboard size={21} /><span>Admin studio</span>
+              </Link>
+            )}
+          </nav>
 
+          <div className="home-sidebar-footer">
+            <p>Discover. Watch. Create.</p>
+            <span>© 2026 YourTube</span>
+          </div>
+        </aside>
 
-        {/* Categories */}
-        <div className="mb-8 flex flex-wrap gap-3">
-
-          {["All", ...categories.map((category) => category.name)]
-            .filter((value, index, array) => array.indexOf(value) === index)
-            .map((category) => (
-
+        <main className="home-main">
+          <div className="home-category-bar" aria-label="Video categories">
+            {categoryList.map((category) => (
               <button
                 key={category}
+                type="button"
                 onClick={() => setSelectedCategory(category)}
-                className={`rounded-full px-5 py-2 text-sm font-medium ${
-                  selectedCategory === category
-                    ? "bg-gray-900 text-white"
-                    : "bg-gray-200 text-gray-700 hover:bg-gray-300"
-                }`}
+                className={selectedCategory === category ? "active" : ""}
               >
                 {category}
               </button>
-
             ))}
-
-        </div>
-
-
-        {/* Video Loading */}
-        {loading ? (
-
-          <p className="py-10 text-center text-gray-500">
-            Loading videos...
-          </p>
-
-        ) : error ? (
-
-          <p className="py-10 text-center text-red-600">
-            {error}
-          </p>
-
-        ) : filteredVideos.length === 0 ? (
-
-          <p className="py-10 text-center text-gray-500">
-            No videos found.
-          </p>
-
-        ) : (
-
-          <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-
-            {filteredVideos.map((video) => (
-
-              <div
-                key={video.id}
-                onClick={() => navigate(`/videos/${video.id}`)}
-                className="cursor-pointer overflow-hidden rounded-xl bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-lg"
-              >
-
-                {/* Thumbnail */}
-                {video.thumbnail_url ? (
-
-                  <img
-                    src={
-                      video.thumbnail_url.startsWith("/uploads/")
-                        ? `http://localhost:5001${video.thumbnail_url}`
-                        : video.thumbnail_url
-                    }
-                    alt={video.title}
-                    className="h-48 w-full object-cover"
-                  />
-
-                ) : (
-
-                  <div className="flex h-48 items-center justify-center bg-gray-200">
-                    <Video size={45} className="text-gray-400" />
-                  </div>
-
-                )}
-
-
-                {/* Video Details */}
-                <div className="p-4">
-
-                  <h3 className="line-clamp-2 text-lg font-bold text-gray-900">
-                    {video.title}
-                  </h3>
-
-                  <p className="mt-2 line-clamp-2 text-sm text-gray-500">
-                    {video.description || "Enjoy this video on YourTube."}
-                  </p>
-
-                  <div className="mt-3 flex items-center justify-between text-sm text-gray-500">
-
-                    <span>
-                      {video.category_name || "Uncategorized"}
-                    </span>
-
-                    <span className="flex items-center gap-1">
-                      <Clock size={14} />
-                      {video.duration_seconds || 0}s
-                    </span>
-
-                  </div>
-
-
-                  {/* Watch Button */}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate(`/videos/${video.id}`);
-                    }}
-                    className="mt-4 w-full rounded-lg bg-red-600 py-2 font-semibold text-white hover:bg-red-700"
-                  >
-                    Watch Video
-                  </button>
-
-                </div>
-
-              </div>
-
-            ))}
-
           </div>
 
-        )}
+          <section className="home-feed-section">
+            <div className="home-feed-heading">
+              <div>
+                <span className="home-section-eyebrow">YOUR NEXT WATCH</span>
+                <h1>Recommended videos</h1>
+              </div>
+              <Link to="/videos">Explore all <span aria-hidden="true">→</span></Link>
+            </div>
 
-      </section>
+            {loading ? (
+              <div className="home-feed-message">
+                <div className="home-loading-spinner" />
+                <p>Finding videos for you...</p>
+              </div>
+            ) : error ? (
+              <div className="home-feed-message home-feed-error">
+                <Video size={30} />
+                <p>{error}</p>
+                <button type="button" onClick={() => window.location.reload()}>
+                  Try again
+                </button>
+              </div>
+            ) : filteredVideos.length === 0 ? (
+              <div className="home-feed-message">
+                <Search size={32} />
+                <h2>No videos found</h2>
+                <p>Try another search or choose a different category.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setSelectedCategory("All");
+                  }}
+                >
+                  Clear filters
+                </button>
+              </div>
+            ) : (
+              <div className="home-video-grid">
+                {filteredVideos.map((video) => (
+                  <article
+                    key={video.id}
+                    className="home-video-card"
+                  >
+                    <Link
+                      to={`/videos/${video.id}`}
+                      className="home-video-open-link"
+                      aria-label={`Watch ${video.title}`}
+                    >
+                      <div className="home-thumbnail-wrap">
+                      {video.thumbnail_url ? (
+                        <img
+                          src={getMediaUrl(video.thumbnail_url)}
+                          alt={video.title}
+                          className="home-video-thumbnail"
+                          decoding="async"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="home-thumbnail-placeholder">
+                          <Video size={42} />
+                        </div>
+                      )}
+                      <span className="home-video-duration">
+                        {formatHomeDuration(video.duration_seconds)}
+                      </span>
+                      <div className="home-thumbnail-play">
+                        <PlayCircle size={48} />
+                      </div>
+                      </div>
+                    </Link>
 
+                    <div className="home-video-info">
+                      <div className="home-creator-avatar">
+                        {video.uploader_picture ? (
+                          <img
+                            src={getMediaUrl(video.uploader_picture)}
+                            alt=""
+                            decoding="async"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <span>
+                            {(video.uploader_name || "C").charAt(0).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
 
-      {/* Features Section */}
-      <section className="mx-auto grid max-w-6xl gap-6 px-6 py-12 md:grid-cols-3">
+                      <div className="home-video-copy">
+                        <h2>
+                          <Link
+                            to={`/videos/${video.id}`}
+                            className="home-video-title-link"
+                          >
+                            {video.title}
+                          </Link>
+                        </h2>
+                        {video.channel_id ? (
+                          <Link
+                            to={`/channels/${video.channel_id}`}
+                            className="home-creator-name"
+                          >
+                            {video.uploader_name || "Creator"}
+                          </Link>
+                        ) : (
+                          <p className="home-creator-name">
+                            {video.uploader_name || "YourTube Creator"}
+                          </p>
+                        )}
+                        <p className="home-video-category">
+                          {video.category_name || "Uncategorized"}
+                        </p>
+                        {video.description && (
+                          <p className="home-video-description">
+                            {video.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
 
-        <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
-
-          <PlayCircle size={42} className="mx-auto text-red-600" />
-
-          <h3 className="mt-4 text-xl font-bold">
-            Watch Videos
-          </h3>
-
-          <p className="mt-2 text-gray-500">
-            Discover videos across different categories.
-          </p>
-
-        </div>
-
-
-        <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
-
-          <Video size={42} className="mx-auto text-red-600" />
-
-          <h3 className="mt-4 text-xl font-bold">
-            Share Content
-          </h3>
-
-          <p className="mt-2 text-gray-500">
-            Upload and share your videos with the community.
-          </p>
-
-        </div>
-
-
-        <div className="rounded-2xl bg-white p-8 text-center shadow-sm">
-
-          <Users size={42} className="mx-auto text-red-600" />
-
-          <h3 className="mt-4 text-xl font-bold">
-            Join Community
-          </h3>
-
-          <p className="mt-2 text-gray-500">
-            Connect with creators and discover new content.
-          </p>
-
-        </div>
-
-      </section>
-
-
-      {/* Footer */}
-      <footer className="border-t bg-white py-6 text-center text-gray-500">
-        © 2026 YourTube. All rights reserved.
-      </footer>
-
+          <footer className="home-redesign-footer">
+            <span>YourTube</span>
+            <p>Watch. Share. Create.</p>
+            <small>© 2026 YourTube. All rights reserved.</small>
+          </footer>
+        </main>
+      </div>
     </div>
   );
 }
 
 
 function App() {
+  useEffect(() => {
+    initializeTheme();
+
+    const interval = window.setInterval(() => {
+      if (getThemePreference() === "auto") {
+        initializeTheme();
+      }
+    }, 60 * 1000);
+
+    const handleStorage = (event) => {
+      if (event.key === "themePreference" || event.key === "theme") {
+        initializeTheme();
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
   return (
-    <Routes>
+    <>
+      <Suspense
+        fallback={
+          <div className="page-loading">
+            <div className="page-loading-spinner" />
+            <p>Loading YourTube...</p>
+          </div>
+        }
+      >
+      <Routes>
 
       <Route path="/" element={<Home />} />
 
       <Route path="/register" element={<Register />} />
       <Route path="/login" element={<Login />} />
 
-      <Route path="/dashboard" element={<Dashboard />} />
-      <Route path="/profile" element={<Profile />} />
-      <Route path="/settings" element={<Settings />} />
+      <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+      <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+      <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
 
       <Route path="/admin/upload" element={<AdminRoute><AdminUpload /></AdminRoute>} />
       <Route path="/admin/videos" element={<AdminRoute><AdminVideos /></AdminRoute>} />
@@ -454,10 +524,16 @@ function App() {
       <Route path="/videos" element={<Videos />} />
       <Route path="/videos/:id" element={<VideoPlayer />} />
 
+      <Route path="/channels/:id" element={<Channel />} />
+      <Route path="/my-channel" element={<ProtectedRoute><MyChannel /></ProtectedRoute>} />
+      <Route path="/subscriptions" element={<ProtectedRoute><Subscriptions /></ProtectedRoute>} />
+      <Route path="/playlists" element={<Playlists />} />
+      <Route path="/playlists/:id" element={<PlaylistDetails />} />
+
       <Route path="/plans" element={<Plans />} />
-      <Route path="/watch-history" element={<WatchHistory />} />
-      <Route path="/download-history" element={<DownloadHistory />} />
-          <Route path="/payment-history" element={<PaymentHistory />} />
+      <Route path="/watch-history" element={<ProtectedRoute><WatchHistory /></ProtectedRoute>} />
+      <Route path="/download-history" element={<ProtectedRoute><DownloadHistory /></ProtectedRoute>} />
+          <Route path="/payment-history" element={<ProtectedRoute><PaymentHistory /></ProtectedRoute>} />
 
       {/* Redirect unknown URLs to homepage */}
       <Route
@@ -465,7 +541,9 @@ function App() {
         element={<Navigate to="/" replace />}
       />
 
-    </Routes>
+      </Routes>
+      </Suspense>
+    </>
   );
 }
 

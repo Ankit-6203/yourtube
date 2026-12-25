@@ -9,53 +9,120 @@ const detectLanguage = require("../utils/languageDetection");
 const EDIT_TIME_LIMIT_MINUTES = 15;
 
 // ========================================
+// HELPER: EXTRACT UNIQUE USERNAMES FROM @MENTIONS
+const extractMentionUsernames = (text) => {
+  return [
+    ...new Set(
+      [...String(text || "").matchAll(/@([a-zA-Z0-9_.-]+)/g)]
+        .map((match) => match[1].toLowerCase())
+    )
+  ];
+};
+
 // HELPER: CREATE @MENTION NOTIFICATIONS
-// ========================================
 const createMentionNotifications = async (
   text,
   senderId,
   commentId,
-  videoId
+  videoId,
+  onlyUsernames = null
 ) => {
   try {
-    const mentions = [
-      ...new Set(
-        [...text.matchAll(/@([a-zA-Z0-9_.-]+)/g)]
-          .map((match) => match[1].toLowerCase())
-      )
-    ];
+    let mentions = extractMentionUsernames(text);
+
+    if (Array.isArray(onlyUsernames)) {
+      const allowed = new Set(onlyUsernames);
+      mentions = mentions.filter((username) => allowed.has(username));
+    }
 
     if (mentions.length === 0) return;
 
     const placeholders = mentions.map(() => "?").join(",");
 
     const [users] = await db.execute(
-      `SELECT id, username
-       FROM users
-       WHERE LOWER(username) IN (${placeholders})
-         AND id <> ?`,
+      `SELECT u.id, u.username
+       FROM users u
+       INNER JOIN (
+         SELECT LOWER(username) AS normalized_username
+         FROM users
+         WHERE status = 'active'
+         GROUP BY LOWER(username)
+         HAVING COUNT(*) = 1
+       ) unique_users
+         ON LOWER(u.username) = unique_users.normalized_username
+       WHERE LOWER(u.username) IN (${placeholders})
+         AND u.id <> ?
+         AND u.status = 'active'`,
       [...mentions, senderId]
     );
 
     for (const user of users) {
       await db.execute(
         `INSERT INTO notifications
-         (user_id, title, message)
-         VALUES (?, ?, ?)`,
+         (user_id, title, message, notification_type)
+         VALUES (?, ?, ?, ?)`,
         [
           user.id,
           "You were mentioned",
-          `Someone mentioned you in a comment. Comment ID: ${commentId}, Video ID: ${videoId}`
+          `Someone mentioned you in a comment. Comment ID: ${commentId}, Video ID: ${videoId}`,
+          "mention"
         ]
       );
     }
   } catch (error) {
-    // A notification failure should not cancel a successful comment.
     console.error("Mention notification error:", error);
   }
 };
 
-// ========================================
+// SEARCH ACTIVE USERS FOR @MENTION AUTOCOMPLETE
+exports.searchMentionUsers = async (req, res) => {
+  try {
+    const query = String(req.query.q || "")
+      .trim()
+      .replace(/^@/, "")
+      .toLowerCase();
+
+    if (!/^[a-z0-9_.-]{1,30}$/.test(query)) {
+      return res.json({
+        success: true,
+        users: []
+      });
+    }
+
+    const [users] = await db.execute(
+      `SELECT u.id, u.username
+       FROM users u
+       INNER JOIN (
+         SELECT LOWER(username) AS normalized_username
+         FROM users
+         WHERE status = 'active'
+         GROUP BY LOWER(username)
+         HAVING COUNT(*) = 1
+       ) unique_users
+         ON LOWER(u.username) = unique_users.normalized_username
+       WHERE u.status = 'active'
+         AND LEFT(LOWER(u.username), CHAR_LENGTH(?)) = LOWER(?)
+         AND u.id <> ?
+       ORDER BY u.username ASC
+       LIMIT 8`,
+      [query, query, req.user.id]
+    );
+
+    return res.json({
+      success: true,
+      users
+    });
+
+  } catch (error) {
+    console.error("Mention user search error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to search users."
+    });
+  }
+};
+
 // CREATE A COMMENT OR REPLY
 // ========================================
 exports.createComment = async (req, res) => {
@@ -268,6 +335,10 @@ exports.getVideoComments = async (req, res) => {
 // EDITING ALLOWED WITHIN 15 MINUTES
 // ========================================
 exports.editComment = async (req, res) => {
+  let connection;
+  let transactionStarted = false;
+  let notificationData = null;
+
   try {
     const userId = req.user.id;
     const commentId = Number(req.params.commentId);
@@ -280,10 +351,7 @@ exports.editComment = async (req, res) => {
       });
     }
 
-    if (
-      typeof comment_text !== "string" ||
-      !comment_text.trim()
-    ) {
+    if (typeof comment_text !== "string" || !comment_text.trim()) {
       return res.status(400).json({
         success: false,
         message: "Comment text is required."
@@ -310,16 +378,30 @@ exports.editComment = async (req, res) => {
 
     const originalLanguage = detectLanguage(newText);
 
-    const [comments] = await db.execute(
-      `SELECT id, comment_text, created_at
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    // Lock the comment so simultaneous edits cannot corrupt its history.
+    const [comments] = await connection.execute(
+      `SELECT
+         id,
+         comment_text,
+         video_id,
+         created_at,
+         (created_at > DATE_SUB(NOW(), INTERVAL ${EDIT_TIME_LIMIT_MINUTES} MINUTE)) AS can_edit
        FROM comments
        WHERE id = ?
          AND user_id = ?
-         AND is_deleted = 0`,
+         AND is_deleted = 0
+       FOR UPDATE`,
       [commentId, userId]
     );
 
     if (comments.length === 0) {
+      await connection.rollback();
+      transactionStarted = false;
+
       return res.status(404).json({
         success: false,
         message: "Comment not found or you are not authorized to edit it."
@@ -330,40 +412,33 @@ exports.editComment = async (req, res) => {
     const oldText = comment.comment_text;
 
     if (oldText === newText) {
+      await connection.commit();
+      transactionStarted = false;
+
       return res.json({
         success: true,
         message: "No changes were made."
       });
     }
 
-    // Enforce the time limit using the original creation time.
-    const [timeCheck] = await db.execute(
-      `SELECT
-         TIMESTAMPDIFF(MINUTE, created_at, NOW()) AS minutes_elapsed
-       FROM comments
-       WHERE id = ?`,
-      [commentId]
-    );
+    if (!Number(comment.can_edit)) {
+      await connection.rollback();
+      transactionStarted = false;
 
-    if (
-      !timeCheck.length ||
-      Number(timeCheck[0].minutes_elapsed) >= EDIT_TIME_LIMIT_MINUTES
-    ) {
       return res.status(403).json({
         success: false,
         message: `Comments can only be edited within ${EDIT_TIME_LIMIT_MINUTES} minutes of posting.`
       });
     }
 
-    // Save previous text.
-    await db.execute(
-      `INSERT INTO comment_history
-       (comment_id, old_text)
+    // Save old text and update the comment atomically.
+    await connection.execute(
+      `INSERT INTO comment_history (comment_id, old_text)
        VALUES (?, ?)`,
       [commentId, oldText]
     );
 
-    await db.execute(
+    const [updateResult] = await connection.execute(
       `UPDATE comments
        SET comment_text = ?,
            original_language = ?,
@@ -374,19 +449,26 @@ exports.editComment = async (req, res) => {
       [newText, originalLanguage, commentId, userId]
     );
 
-    const [videoRows] = await db.execute(
-      "SELECT video_id FROM comments WHERE id = ?",
-      [commentId]
+    if (updateResult.affectedRows !== 1) {
+      throw new Error("Comment update did not affect exactly one row.");
+    }
+
+    await connection.commit();
+    transactionStarted = false;
+
+    const oldMentions = new Set(extractMentionUsernames(oldText));
+    const newMentions = extractMentionUsernames(newText);
+    const newlyMentioned = newMentions.filter(
+      (username) => !oldMentions.has(username)
     );
 
-    if (videoRows.length > 0) {
-      await createMentionNotifications(
-        newText,
-        userId,
-        commentId,
-        videoRows[0].video_id
-      );
-    }
+    notificationData = {
+      userId,
+      commentId,
+      videoId: comment.video_id,
+      newText,
+      newlyMentioned
+    };
 
     return res.json({
       success: true,
@@ -400,16 +482,38 @@ exports.editComment = async (req, res) => {
     });
 
   } catch (error) {
+    if (connection && transactionStarted) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error("Comment edit rollback error:", rollbackError);
+      }
+    }
+
     console.error("Edit comment error:", error);
 
     return res.status(500).json({
       success: false,
       message: "Unable to edit comment."
     });
+
+  } finally {
+    if (connection) {
+      connection.release();
+    }
+
+    if (notificationData) {
+      await createMentionNotifications(
+        notificationData.newText,
+        notificationData.userId,
+        notificationData.commentId,
+        notificationData.videoId,
+        notificationData.newlyMentioned
+      );
+    }
   }
 };
 
-// ========================================
 // GET COMMENT EDIT HISTORY
 // ========================================
 exports.getCommentHistory = async (req, res) => {

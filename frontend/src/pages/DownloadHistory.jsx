@@ -95,7 +95,7 @@ function DownloadHistory() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-950 px-4 py-8 text-white md:px-10">
+    <div className="download-history-page min-h-screen bg-[#0f0f0f] px-4 py-8 text-white md:px-10">
       <div className="mx-auto max-w-6xl">
 
         <Link
@@ -115,7 +115,7 @@ function DownloadHistory() {
           <button
             onClick={() => setRefreshKey((current) => current + 1)}
             disabled={loading}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-gray-800 px-4 py-2 hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-white/5 px-4 py-2 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
             {loading ? "Refreshing..." : "Refresh"}
@@ -144,7 +144,7 @@ function DownloadHistory() {
                   setPage(1);
                   setStatusFilter(event.target.value);
                 }}
-                className="rounded-lg border border-gray-700 bg-gray-900 px-4 py-2 text-white"
+                className="rounded-lg border border-white/10 bg-[#14141a] px-4 py-2 text-white"
               >
                 <option value="all">All Downloads</option>
                 <option value="completed">Completed</option>
@@ -154,29 +154,29 @@ function DownloadHistory() {
               </select>
             </div>
 
-            <div className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-4">
-              <div className="rounded-xl bg-gray-900 p-5">
+            <div className="download-history-stats mb-8 grid grid-cols-2 gap-4 md:grid-cols-4">
+              <div className="rounded-xl bg-[#14141a] p-5">
                 <p className="text-sm text-gray-400">Completed</p>
                 <p className="mt-2 text-2xl font-bold text-green-400">
                   {statusSummary.completed}
                 </p>
               </div>
 
-              <div className="rounded-xl bg-gray-900 p-5">
+              <div className="rounded-xl bg-[#14141a] p-5">
                 <p className="text-sm text-gray-400">Requested</p>
                 <p className="mt-2 text-2xl font-bold text-yellow-400">
                   {statusSummary.requested}
                 </p>
               </div>
 
-              <div className="rounded-xl bg-gray-900 p-5">
+              <div className="rounded-xl bg-[#14141a] p-5">
                 <p className="text-sm text-gray-400">Failed</p>
                 <p className="mt-2 text-2xl font-bold text-red-400">
                   {statusSummary.failed}
                 </p>
               </div>
 
-              <div className="rounded-xl bg-gray-900 p-5">
+              <div className="rounded-xl bg-[#14141a] p-5">
                 <p className="text-sm text-gray-400">Expired</p>
                 <p className="mt-2 text-2xl font-bold text-gray-400">
                   {statusSummary.expired}
@@ -185,7 +185,7 @@ function DownloadHistory() {
             </div>
 
             {downloads.length === 0 ? (
-              <div className="rounded-xl bg-gray-900 p-10 text-center">
+              <div className="rounded-xl bg-[#14141a] p-10 text-center">
                 <Video size={45} className="mx-auto text-gray-500" />
                 <h2 className="mt-4 text-xl font-semibold">
                   {total === 0
@@ -212,7 +212,7 @@ function DownloadHistory() {
                 {downloads.map((item) => (
                 <div
                   key={item.id}
-                  className="flex flex-col gap-4 rounded-xl bg-gray-900 p-4 sm:flex-row sm:items-center"
+                  className="download-history-row flex flex-col gap-4 rounded-xl bg-[#181818] p-4 sm:flex-row sm:items-center"
                 >
                   <Link
                     to={`/videos/${item.video_id}`}
@@ -223,10 +223,9 @@ function DownloadHistory() {
                       <img
                         src={item.thumbnail_url}
                         alt={item.title || "Video thumbnail"}
-                        className="h-24 w-full rounded-lg object-cover hover:opacity-80 sm:w-40"
-                      />
+                        className="h-24 w-full rounded-lg object-cover hover:opacity-80 sm:w-40" decoding="async" loading="lazy" />
                     ) : (
-                      <div className="flex h-24 w-full items-center justify-center rounded-lg bg-gray-800 sm:w-40">
+                      <div className="flex h-24 w-full items-center justify-center rounded-lg bg-white/5 sm:w-40">
                         <Video size={35} className="text-gray-500" />
                       </div>
                     )}
@@ -248,6 +247,10 @@ function DownloadHistory() {
 
                     <p className="mt-1 text-sm text-gray-400">
                       File size: {formatSize(item.file_size_bytes)}
+                    </p>
+
+                    <p className="mt-1 text-sm text-gray-400">
+                      Plan at download: {item.plan_name || "Free"}
                     </p>
                   </div>
 
@@ -274,7 +277,7 @@ function DownloadHistory() {
                 <button
                   onClick={() => setPage((current) => current - 1)}
                   disabled={page <= 1 || loading}
-                  className="rounded-lg bg-gray-800 px-5 py-2 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded-lg bg-white/5 px-5 py-2 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Previous
                 </button>
@@ -286,7 +289,7 @@ function DownloadHistory() {
                 <button
                   onClick={() => setPage((current) => current + 1)}
                   disabled={page >= totalPages || loading}
-                  className="rounded-lg bg-gray-800 px-5 py-2 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded-lg bg-white/5 px-5 py-2 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Next
                 </button>

@@ -1,10 +1,16 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 
 function AdminActivity() {
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [summary, setSummary] = useState({
+    totalUsers: 0, totalAttempts: 0, successful: 0, failed: 0
+  });
   const [selectedUser, setSelectedUser] = useState(null);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -14,13 +20,20 @@ function AdminActivity() {
 
   const navigate = useNavigate();
 
-  const fetchActivity = async () => {
+  const fetchActivity = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
 
-      const response = await api.get("/admin/activity");
+      const response = await api.get("/admin/activity", {
+        params: { search: search.trim(), page, limit: 10 }
+      });
       setUsers(response.data.users || []);
+      setTotal(Number(response.data.total) || 0);
+      setTotalPages(Number(response.data.totalPages) || 0);
+      setSummary(response.data.summary || {
+        totalUsers: 0, totalAttempts: 0, successful: 0, failed: 0
+      });
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -29,11 +42,15 @@ function AdminActivity() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [search, page]);
 
   useEffect(() => {
-    fetchActivity();
-  }, []);
+    const timer = setTimeout(() => {
+      fetchActivity();
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [fetchActivity]);
 
   const fetchUserHistory = async (user) => {
     try {
@@ -56,16 +73,6 @@ function AdminActivity() {
     }
   };
 
-  const filteredUsers = users.filter((user) => {
-    const value = search.toLowerCase();
-
-    return (
-      String(user.username || "").toLowerCase().includes(value) ||
-      String(user.email || "").toLowerCase().includes(value) ||
-      String(user.id || "").includes(value)
-    );
-  });
-
   const formatDate = (date) => {
     if (!date) return "-";
 
@@ -76,18 +83,8 @@ function AdminActivity() {
       : parsed.toLocaleString();
   };
 
-  const summary = users.reduce(
-    (result, user) => {
-      result.totalAttempts += Number(user.total_login_attempts) || 0;
-      result.successful += Number(user.successful_logins) || 0;
-      result.failed += Number(user.failed_logins) || 0;
-      return result;
-    },
-    { totalAttempts: 0, successful: 0, failed: 0 }
-  );
-
   return (
-    <div style={styles.container}>
+    <div className="admin-activity" style={styles.container}>
       <div style={styles.header}>
         <div>
           <h1 style={styles.heading}>User Activity</h1>
@@ -116,7 +113,7 @@ function AdminActivity() {
 
       {!loading && !error && (
         <div style={styles.statsGrid}>
-          <StatCard title="Total Users" value={users.length} />
+          <StatCard title="Total Users" value={summary.totalUsers} />
           <StatCard title="Login Attempts" value={summary.totalAttempts} />
           <StatCard title="Successful Logins" value={summary.successful} />
           <StatCard title="Failed Logins" value={summary.failed} />
@@ -144,13 +141,16 @@ function AdminActivity() {
               type="text"
               placeholder="Search by username, email or user ID..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
             />
 
-            {filteredUsers.length === 0 ? (
+            {users.length === 0 ? (
               <p style={styles.info}>No users found.</p>
             ) : (
-              <div style={styles.tableWrapper}>
+              <div className="admin-table-scroll" style={styles.tableWrapper}>
                 <table style={styles.table}>
                   <thead>
                     <tr>
@@ -168,7 +168,7 @@ function AdminActivity() {
                   </thead>
 
                   <tbody>
-                    {filteredUsers.map((user) => (
+                    {users.map((user) => (
                       <tr key={user.id}>
                         <td style={styles.td}>{user.id}</td>
                         <td style={styles.td}>{user.username}</td>
@@ -203,6 +203,30 @@ function AdminActivity() {
             )}
           </div>
 
+          {total > 0 && (
+            <div style={styles.pagination}>
+              <button
+                type="button"
+                style={styles.pageButton}
+                onClick={() => setPage((current) => current - 1)}
+                disabled={page <= 1 || loading}
+              >
+                Previous
+              </button>
+              <span style={styles.pageText}>
+                Page {page} of {totalPages} · Showing {users.length} of {total} users
+              </span>
+              <button
+                type="button"
+                style={styles.pageButton}
+                onClick={() => setPage((current) => current + 1)}
+                disabled={page >= totalPages || loading}
+              >
+                Next
+              </button>
+            </div>
+          )}
+
           {selectedUser && (
             <div style={styles.section}>
               <div style={styles.detailHeader}>
@@ -234,7 +258,7 @@ function AdminActivity() {
               ) : history.length === 0 ? (
                 <p style={styles.info}>No login history available.</p>
               ) : (
-                <div style={styles.tableWrapper}>
+                <div className="admin-table-scroll" style={styles.tableWrapper}>
                   <table style={styles.table}>
                     <thead>
                       <tr>
@@ -260,12 +284,12 @@ function AdminActivity() {
                                 ...styles.status,
                                 background:
                                   item.login_status === "success"
-                                    ? "#dcfce7"
-                                    : "#fee2e2",
+                                    ? "#123322"
+                                    : "#3a1820",
                                 color:
                                   item.login_status === "success"
-                                    ? "#166534"
-                                    : "#991b1b"
+                                    ? "#86efac"
+                                    : "#fda4af"
                               }}
                             >
                               {item.login_status}
@@ -310,9 +334,9 @@ function StatCard({ title, value }) {
 const styles = {
   container: {
     minHeight: "100vh",
-    background: "#f3f4f6",
+    background: "#0f0f0f",
     padding: "30px",
-    color: "#1f2937"
+    color: "#f4f4f5"
   },
   header: {
     display: "flex",
@@ -327,7 +351,7 @@ const styles = {
     margin: 0
   },
   subtitle: {
-    color: "#6b7280",
+    color: "#a1a1aa",
     marginTop: "7px"
   },
   headerActions: {
@@ -336,7 +360,7 @@ const styles = {
     flexWrap: "wrap"
   },
   primaryButton: {
-    background: "#2563eb",
+    background: "#ef233c",
     color: "#fff",
     border: "none",
     padding: "11px 17px",
@@ -358,13 +382,13 @@ const styles = {
     marginBottom: "25px"
   },
   statCard: {
-    background: "#fff",
+    background: "#18181b",
     padding: "20px",
     borderRadius: "10px",
     boxShadow: "0 2px 8px rgba(0,0,0,0.05)"
   },
   statTitle: {
-    color: "#6b7280",
+    color: "#a1a1aa",
     margin: 0
   },
   statValue: {
@@ -372,7 +396,7 @@ const styles = {
     margin: "12px 0 0"
   },
   section: {
-    background: "#fff",
+    background: "#18181b",
     padding: "22px",
     borderRadius: "10px",
     marginBottom: "25px",
@@ -387,7 +411,7 @@ const styles = {
     maxWidth: "420px",
     padding: "11px",
     marginBottom: "18px",
-    border: "1px solid #d1d5db",
+    border: "1px solid #303038",
     borderRadius: "6px",
     boxSizing: "border-box"
   },
@@ -400,19 +424,19 @@ const styles = {
     minWidth: "1050px"
   },
   th: {
-    background: "#f1f5f9",
+    background: "#202027",
     padding: "12px",
     textAlign: "left",
-    borderBottom: "1px solid #e5e7eb",
+    borderBottom: "1px solid #303038",
     whiteSpace: "nowrap"
   },
   td: {
     padding: "12px",
-    borderBottom: "1px solid #e5e7eb",
+    borderBottom: "1px solid #303038",
     fontSize: "14px"
   },
   viewButton: {
-    background: "#2563eb",
+    background: "#ef233c",
     color: "#fff",
     border: "none",
     borderRadius: "5px",
@@ -435,14 +459,14 @@ const styles = {
   },
   info: {
     padding: "15px",
-    background: "#fff",
+    background: "#18181b",
     borderRadius: "7px",
-    color: "#6b7280"
+    color: "#a1a1aa"
   },
   error: {
     padding: "15px",
-    background: "#fee2e2",
-    color: "#991b1b",
+    background: "#3a1820",
+    color: "#fda4af",
     borderRadius: "7px",
     marginBottom: "18px"
   },
@@ -452,10 +476,19 @@ const styles = {
     cursor: "pointer"
   },
   note: {
-    color: "#6b7280",
+    color: "#a1a1aa",
     fontSize: "13px",
     marginTop: "15px"
-  }
+  },
+  pagination: {
+    display: "flex", justifyContent: "center", alignItems: "center",
+    flexWrap: "wrap", gap: "14px", marginTop: "18px"
+  },
+  pageButton: {
+    padding: "9px 15px", border: "1px solid #303038",
+    borderRadius: "6px", background: "#18181b", cursor: "pointer"
+  },
+  pageText: { color: "#a1a1aa", fontSize: "14px" }
 };
 
 export default AdminActivity;

@@ -1,11 +1,28 @@
 
 const express = require("express");
+const createRateLimit = require("../middleware/requestRateLimit");
 const router = express.Router();
 
 const verifyToken = require("../middleware/authMiddleware");
 const optionalAuthMiddleware = require("../middleware/optionalAuthMiddleware");
 const commentRateLimit = require("../middleware/commentRateLimit");
 const verifyTurnstile = require("../middleware/verifyTurnstile");
+
+const translationRateLimit = createRateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  keyPrefix: "comment-translation",
+  keyGenerator: (req) => req.user?.id,
+  message: "Too many translation requests. Please try again in a minute."
+});
+
+const mentionSearchRateLimit = createRateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  keyPrefix: "comment-mention-search",
+  keyGenerator: (req) => req.user?.id,
+  message: "Too many mention searches. Please try again in a minute."
+});
 
 const {
   createComment,
@@ -15,8 +32,17 @@ const {
   deleteComment,
   reportComment,
   translateComment,
-  getCommentHistory
+  getCommentHistory,
+  searchMentionUsers
 } = require("../controllers/commentController");
+
+// SEARCH USERS FOR @MENTIONS
+router.get(
+  "/mention-users",
+  verifyToken,
+  mentionSearchRateLimit,
+  searchMentionUsers
+);
 
 // GET COMMENTS FOR A VIDEO
 router.get(
@@ -45,6 +71,7 @@ router.get(
 router.post(
   "/:commentId/translate",
   verifyToken,
+  translationRateLimit,
   translateComment
 );
 

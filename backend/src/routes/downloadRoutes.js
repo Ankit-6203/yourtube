@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 
 const verifyToken = require("../middleware/authMiddleware");
+const verifyTrustedDevice = require("../middleware/verifyTrustedDevice");
 
 const {
   getDownloadQuota,
@@ -9,16 +10,14 @@ const {
   downloadVideo
 } = require("../controllers/downloadController");
 
-// All download routes require login.
+// Authentication is required for all download-related endpoints.
 router.use(verifyToken);
 
-// Get current user's daily download quota.
+// Metadata can be viewed from any authenticated device.
 router.get("/quota", getDownloadQuota);
-
-// Get current user's download history.
 router.get("/history", getDownloadHistory);
 
-// Download a specific video.
-router.get("/:id", downloadVideo);
+// Actual video downloads require a registered trusted device.
+router.get("/:id", verifyTrustedDevice, downloadVideo);
 
 module.exports = router;

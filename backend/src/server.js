@@ -1,5 +1,6 @@
 
 const express = require("express");
+const path = require("path");
 const cors = require("cors");
 const helmet = require("helmet");
 
@@ -16,9 +17,17 @@ const adminRoutes = require("./routes/adminRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
 const downloadRoutes = require("./routes/downloadRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
+const channelRoutes = require("./routes/channelRoutes");
+const playlistRoutes = require("./routes/playlistRoutes");
 
 // Database connection
 const db = require("./config/db");
+const {
+  startSubscriptionExpiryScheduler
+} = require("./utils/subscriptionExpiryScheduler");
+const {
+  startDownloadRecoveryScheduler
+} = require("./utils/downloadRecoveryScheduler");
 
 const app = express();
 
@@ -27,6 +36,11 @@ app.use(
   helmet({
     crossOriginResourcePolicy: {
       policy: "cross-origin"
+    },
+    contentSecurityPolicy: {
+      directives: {
+        frameSrc: ["'self'", "https://www.youtube-nocookie.com"]
+      }
     }
   })
 );
@@ -49,7 +63,19 @@ app.use(
 );
 
 // Parse normal JSON requests
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
+
+// Public video thumbnails only; uploaded video files remain protected.
+app.use(
+  "/uploads/thumbnails",
+  express.static(path.resolve(__dirname, "../uploads/thumbnails"), {
+    dotfiles: "deny",
+    index: false,
+    fallthrough: false,
+    maxAge: "7d"
+  })
+);
+
 
 // API routes
 app.use("/api/auth", authRoutes);
@@ -62,6 +88,8 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/downloads", downloadRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/channels", channelRoutes);
+app.use("/api/playlists", playlistRoutes);
 
 // Backend welcome route
 app.get("/", (req, res) => {
@@ -91,6 +119,9 @@ app.get("/api/health", async (req, res) => {
 
 // Backend port
 const PORT = process.env.PORT || 5001;
+
+startSubscriptionExpiryScheduler();
+startDownloadRecoveryScheduler();
 
 app.listen(PORT, () => {
   console.log(`Yourtube backend running on port ${PORT}`);

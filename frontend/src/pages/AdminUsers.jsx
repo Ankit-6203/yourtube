@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import api from "../services/api";
 
 function AdminUsers() {
@@ -18,7 +18,7 @@ function AdminUsers() {
   // ======================================
   // LOAD USERS
   // ======================================
-  const fetchUsers = async ({ preserveMessages = false } = {}) => {
+  const fetchUsers = useCallback(async ({ preserveMessages = false } = {}) => {
     try {
       setLoading(true);
 
@@ -53,7 +53,7 @@ function AdminUsers() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [view, debouncedSearch, page]);
 
   // Debounce search input
   useEffect(() => {
@@ -67,8 +67,12 @@ function AdminUsers() {
 
   // Load users when tab, search, or page changes
   useEffect(() => {
-    fetchUsers();
-  }, [view, debouncedSearch, page]);
+    const timer = setTimeout(() => {
+      fetchUsers();
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [fetchUsers]);
 
   // ======================================
   // BLOCK USER
@@ -166,7 +170,7 @@ function AdminUsers() {
 const styles = {
     container: {
       padding: "30px",
-      color: "#222",
+      color: "#f4f4f5",
       maxWidth: "1200px",
       margin: "0 auto"
     },
@@ -182,7 +186,7 @@ const styles = {
     },
     tab: {
       padding: "10px 18px",
-      border: "1px solid #ccc",
+      border: "1px solid #303038",
       borderRadius: "6px",
       cursor: "pointer",
       fontWeight: "600"
@@ -192,9 +196,11 @@ const styles = {
       maxWidth: "400px",
       padding: "12px",
       marginBottom: "20px",
-      border: "1px solid #ccc",
+      border: "1px solid #303038",
       borderRadius: "6px",
-      fontSize: "15px"
+      fontSize: "15px",
+      background: "#18181b",
+      color: "#f4f4f5"
     },
     tableWrapper: {
       overflowX: "auto"
@@ -205,14 +211,14 @@ const styles = {
       minWidth: "750px"
     },
     th: {
-      background: "#f1f3f5",
+      background: "#202027",
       padding: "13px",
       textAlign: "left",
-      borderBottom: "1px solid #ddd"
+      borderBottom: "1px solid #303038"
     },
     td: {
       padding: "13px",
-      borderBottom: "1px solid #ddd"
+      borderBottom: "1px solid #303038"
     },
     button: {
       padding: "7px 11px",
@@ -237,22 +243,22 @@ const styles = {
     },
     message: {
       padding: "10px",
-      background: "#e8f5e9",
-      color: "#1b5e20",
+      background: "#123322",
+      color: "#86efac",
       borderRadius: "5px",
       marginBottom: "15px"
     },
     error: {
       padding: "10px",
-      background: "#ffebee",
-      color: "#b71c1c",
+      background: "#3a1820",
+      color: "#fda4af",
       borderRadius: "5px",
       marginBottom: "15px"
     }
   };
 
   return (
-    <div style={styles.container}>
+    <div className="admin-users" style={styles.container}>
       <h1 style={styles.heading}>Admin User Management</h1>
 
       {/* ACTIVE / DELETED TABS */}
@@ -260,8 +266,8 @@ const styles = {
         <button
           style={{
             ...styles.tab,
-            background: view === "active" ? "#222" : "#fff",
-            color: view === "active" ? "#fff" : "#222"
+            background: view === "active" ? "#ef233c" : "#202027",
+            color: "#f4f4f5"
           }}
           onClick={() => {
             setView("active");
@@ -274,8 +280,8 @@ const styles = {
         <button
           style={{
             ...styles.tab,
-            background: view === "deleted" ? "#222" : "#fff",
-            color: view === "deleted" ? "#fff" : "#222"
+            background: view === "deleted" ? "#ef233c" : "#202027",
+            color: "#f4f4f5"
           }}
           onClick={() => {
             setView("deleted");
@@ -315,7 +321,7 @@ const styles = {
       ) : users.length === 0 ? (
         <p>No users found.</p>
       ) : (
-        <div style={styles.tableWrapper}>
+        <div className="admin-table-scroll" style={styles.tableWrapper}>
           <table style={styles.table}>
             <thead>
               <tr>

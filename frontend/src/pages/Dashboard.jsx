@@ -53,7 +53,7 @@ function Dashboard() {
   if (!user) return null;
 
   return (
-    <div className="min-h-screen flex bg-slate-100 dark:bg-slate-950">
+    <div className="dashboard-page min-h-screen flex bg-slate-100 dark:bg-slate-950">
 
       <aside className="w-64 bg-white dark:bg-slate-900 shadow-sm p-6 hidden md:block">
         <h1 className="text-2xl font-bold text-blue-600">
@@ -88,11 +88,14 @@ function Dashboard() {
 
       <main className="flex-1 p-6 md:p-10">
 
-        <div className="flex justify-between items-center">
+        <div className="dashboard-heading flex justify-between items-center">
           <div>
+            <div>
+            <span className="dashboard-eyebrow">YOUR ACCOUNT</span>
             <h2 className="text-3xl font-bold dark:text-white">
               Dashboard
             </h2>
+            </div>
             <p className="text-slate-500 dark:text-slate-300 mt-2">
               Welcome back to your learning space.
             </p>
@@ -102,14 +105,14 @@ function Dashboard() {
             <img
               src={user.profile_picture}
               alt="Profile"
-              className="w-12 h-12 rounded-full object-cover"
-            />
+              className="w-12 h-12 rounded-full object-cover" decoding="async" loading="lazy" />
           ) : (
             <UserCircle size={42} className="text-blue-600" />
           )}
         </div>
 
-        <div className="bg-white dark:bg-slate-900 p-8 rounded-2xl shadow-sm mt-10">
+        <div className="dashboard-welcome-panel bg-white dark:bg-slate-900 p-8 rounded-2xl shadow-sm mt-10">
+          <span className="dashboard-eyebrow">OVERVIEW</span>
           <h3 className="text-2xl font-semibold dark:text-white">
             Hello, {user.username}!
           </h3>
@@ -120,7 +123,7 @@ function Dashboard() {
 
           <div className="grid sm:grid-cols-2 gap-5 mt-8">
 
-            <div className="bg-blue-50 dark:bg-slate-800 p-5 rounded-xl">
+            <div className="dashboard-feature-card bg-blue-50 dark:bg-slate-800 p-5 rounded-xl">
               <BookOpen className="text-blue-600" size={30} />
               <h4 className="font-semibold mt-3 dark:text-white">
                 Explore Courses
@@ -130,7 +133,7 @@ function Dashboard() {
               </p>
             </div>
 
-            <div className="bg-blue-50 dark:bg-slate-800 p-5 rounded-xl">
+            <div className="dashboard-feature-card bg-blue-50 dark:bg-slate-800 p-5 rounded-xl">
               <UserCircle className="text-blue-600" size={30} />
               <h4 className="font-semibold mt-3 dark:text-white">
                 Your Account
@@ -145,7 +148,7 @@ function Dashboard() {
 
           </div>
 
-          <div className="border-t dark:border-slate-700 mt-8 pt-6 space-y-2 dark:text-white">
+          <div className="dashboard-account-details border-t dark:border-slate-700 mt-8 pt-6 space-y-2 dark:text-white">
             <p><strong>Email:</strong> {user.email}</p>
             <p><strong>Location:</strong> {user.location || "Not added"}</p>
             <p><strong>Language:</strong> {user.preferred_language || "English"}</p>

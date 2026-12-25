@@ -1,8 +1,46 @@
 
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import { Turnstile } from "@marsidev/react-turnstile";
 import api from "../services/api";
+
+
+function getYouTubeEmbedUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+
+  try {
+    const url = new URL(value.trim());
+
+    if (url.protocol !== "https:") return "";
+
+    const host = url.hostname.toLowerCase();
+    const allowedHosts = [
+      "youtube.com",
+      "www.youtube.com",
+      "m.youtube.com",
+      "youtu.be"
+    ];
+
+    if (!allowedHosts.includes(host)) return "";
+
+    let videoId = "";
+
+    if (host === "youtu.be") {
+      videoId = url.pathname.split("/").filter(Boolean)[0] || "";
+    } else if (url.pathname === "/watch") {
+      videoId = url.searchParams.get("v") || "";
+    } else {
+      const match = url.pathname.match(/^\/(?:shorts|live|embed)\/([^/?]+)/);
+      videoId = match?.[1] || "";
+    }
+
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return "";
+
+    return `https://www.youtube-nocookie.com/embed/${videoId}`;
+  } catch {
+    return "";
+  }
+}
 
 function formatDuration(seconds) {
   const total = Number(seconds);
@@ -18,11 +56,22 @@ function formatDuration(seconds) {
   return `${minutes}m ${remainingSeconds}s`;
 }
 
+function canEditComment(comment) {
+  if (!comment?.created_at) return false;
+
+  const createdAt = new Date(comment.created_at).getTime();
+
+  if (!Number.isFinite(createdAt)) return false;
+
+  return Date.now() - createdAt < 15 * 60 * 1000;
+}
+
 function VideoPlayer() {
   const { id } = useParams();
 
   const [video, setVideo] = useState(null);
   const [streamUrl, setStreamUrl] = useState("");
+  const [embedUrl, setEmbedUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [accessInfo, setAccessInfo] = useState(null);
@@ -34,10 +83,30 @@ function VideoPlayer() {
   const [commentDraft, setCommentDraft] = useState("");
   const [replyDraft, setReplyDraft] = useState("");
   const [replyTo, setReplyTo] = useState(null);
+  // @Mention autocomplete
+  const [mentionTarget, setMentionTarget] = useState(null);
+  const [mentionQuery, setMentionQuery] = useState("");
+  const [mentionUsers, setMentionUsers] = useState([]);
+  const [mentionLoading, setMentionLoading] = useState(false);
+
+  const commentInputRef = useRef(null);
+  const replyInputRef = useRef(null);
+  const mentionCursorRef = useRef({
+    comment: 0,
+    reply: 0
+  });
   const [commentsLoading, setCommentsLoading] = useState(true);
   const [commentSubmitting, setCommentSubmitting] = useState(false);
   const [commentError, setCommentError] = useState("");
   const [reactionLoading, setReactionLoading] = useState({});
+  const [videoReactionCounts, setVideoReactionCounts] = useState({
+    likes: 0,
+    dislikes: 0
+  });
+  const [videoUserReaction, setVideoUserReaction] = useState(null);
+  const [videoReactionLoading, setVideoReactionLoading] = useState(false);
+  const [videoReactionError, setVideoReactionError] = useState("");
+
 
   // Translation
   const [translations, setTranslations] = useState({});
@@ -53,7 +122,34 @@ function VideoPlayer() {
   };
 
   // Current user
-  const [currentUserId, setCurrentUserId] = useState(null);
+  const [currentUserId] = useState(() => {
+    try {
+      const token = localStorage.getItem("token");
+      if (!token) return null;
+
+      const tokenPayload = token.split(".")[1];
+      if (!tokenPayload) return null;
+
+      const base64 = tokenPayload
+        .replace(/-/g, "+")
+        .replace(/_/g, "/");
+
+      const paddedBase64 = base64.padEnd(
+        base64.length + ((4 - (base64.length % 4)) % 4),
+        "="
+      );
+
+      const payload = JSON.parse(atob(paddedBase64));
+      const userId = payload.id ?? payload.userId;
+
+      return userId !== undefined && userId !== null
+        ? Number(userId)
+        : null;
+    } catch (error) {
+      console.error("Unable to identify logged-in user:", error);
+      return null;
+    }
+  });
 
   // Edit comments
   const [editingCommentId, setEditingCommentId] = useState(null);
@@ -69,13 +165,6 @@ function VideoPlayer() {
   const [reportDetails, setReportDetails] = useState("");
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [reportMessage, setReportMessage] = useState("");
-
-  // Notifications
-  const [notifications, setNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notificationsLoading, setNotificationsLoading] = useState(false);
-  const [notificationError, setNotificationError] = useState("");
 
   // Comment history
   const [historyComment, setHistoryComment] = useState(null);
@@ -99,48 +188,8 @@ function VideoPlayer() {
   const progressKey = `yourtube-video-progress-${id}`;
   const oldProgressKey = `learnsphere-video-progress-${id}`;
 
-  // Identify logged-in user
-  useEffect(() => {
-    try {
-      const token = localStorage.getItem("token");
-
-      if (!token) {
-        setCurrentUserId(null);
-        return;
-      }
-
-      const tokenPayload = token.split(".")[1];
-
-      if (!tokenPayload) {
-        setCurrentUserId(null);
-        return;
-      }
-
-      const base64 = tokenPayload
-        .replace(/-/g, "+")
-        .replace(/_/g, "/");
-
-      const paddedBase64 = base64.padEnd(
-        base64.length + ((4 - (base64.length % 4)) % 4),
-        "="
-      );
-
-      const payload = JSON.parse(atob(paddedBase64));
-      const userId = payload.id ?? payload.userId;
-
-      setCurrentUserId(
-        userId !== undefined && userId !== null
-          ? Number(userId)
-          : null
-      );
-    } catch (error) {
-      console.error("Unable to identify logged-in user:", error);
-      setCurrentUserId(null);
-    }
-  }, []);
-
   // Load comments
-  const loadComments = async () => {
+  const loadComments = useCallback(async () => {
     try {
       setCommentsLoading(true);
       setCommentError("");
@@ -168,115 +217,7 @@ function VideoPlayer() {
     } finally {
       setCommentsLoading(false);
     }
-  };
-
-  // Load notifications
-  const loadNotifications = async () => {
-    const token = localStorage.getItem("token");
-
-    if (!token) {
-      setNotifications([]);
-      setUnreadCount(0);
-      return;
-    }
-
-    try {
-      setNotificationsLoading(true);
-      setNotificationError("");
-
-      const config = {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      };
-
-      const [notificationsResponse, countResponse] = await Promise.all([
-        api.get("/notifications", config),
-        api.get("/notifications/unread-count", config)
-      ]);
-
-      setNotifications(
-        notificationsResponse.data.notifications || []
-      );
-
-      setUnreadCount(
-        Number(countResponse.data.unreadCount) || 0
-      );
-    } catch (error) {
-      console.error("Notification loading error:", error.response?.data || error);
-
-      setNotificationError(
-        error.response?.data?.message || "Unable to load notifications."
-      );
-    } finally {
-      setNotificationsLoading(false);
-    }
-  };
-
-  // Mark one notification as read
-  const handleMarkNotificationRead = async (notificationId) => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
-
-    try {
-      await api.put(
-        `/notifications/${notificationId}/read`,
-        {},
-        {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        }
-      );
-
-      await loadNotifications();
-    } catch (error) {
-      console.error("Mark notification read error:", error);
-      setNotificationError("Unable to update notification.");
-    }
-  };
-
-  // Mark all notifications as read
-  const handleMarkAllNotificationsRead = async () => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
-
-    try {
-      await api.put(
-        "/notifications/read-all",
-        {},
-        {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        }
-      );
-
-      await loadNotifications();
-    } catch (error) {
-      console.error("Mark all notifications error:", error);
-      setNotificationError("Unable to update notifications.");
-    }
-  };
-
-  // Delete notification
-  const handleDeleteNotification = async (notificationId) => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
-
-    try {
-      await api.delete(`/notifications/${notificationId}`, {
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
-
-      await loadNotifications();
-    } catch (error) {
-      console.error("Delete notification error:", error);
-      setNotificationError("Unable to delete notification.");
-    }
-  };
+  }, [id]);
 
   // Load comment history
   const handleViewCommentHistory = async (comment) => {
@@ -321,23 +262,184 @@ function VideoPlayer() {
 
   // Load data when video changes
   useEffect(() => {
-    setComments([]);
-    setTranslations({});
-    setTranslationLoading({});
-    setReplyTo(null);
-    setReplyDraft("");
-    setCommentDraft("");
-    setEditingCommentId(null);
-    setEditDraft("");
-    setReportingComment(null);
-    setReportMessage("");
-    setHistoryComment(null);
-    setCommentHistory([]);
-    resetTurnstile();
+    const timer = setTimeout(() => {
+      setComments([]);
+      setTranslations({});
+      setTranslationLoading({});
+      setReplyTo(null);
+      setReplyDraft("");
+      setCommentDraft("");
+      setEditingCommentId(null);
+      setEditDraft("");
+      setReportingComment(null);
+      setReportMessage("");
+      setHistoryComment(null);
+      setCommentHistory([]);
+      setTurnstileToken("");
+      turnstileRef.current?.reset();
 
-    loadComments();
-    loadNotifications();
-  }, [id]);
+      loadComments();
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [id, loadComments]);
+
+  // Debounced @mention user search
+  useEffect(() => {
+    if (!mentionTarget || !mentionQuery) return;
+
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      const token = localStorage.getItem("token");
+
+      if (!token) {
+        setMentionUsers([]);
+        return;
+      }
+
+      setMentionLoading(true);
+
+      try {
+        const response = await api.get(
+          `/comments/mention-users?q=${encodeURIComponent(mentionQuery)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`
+            }
+          }
+        );
+
+        if (!cancelled) {
+          setMentionUsers(response.data.users || []);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error(
+            "Mention suggestions error:",
+            error.response?.data || error
+          );
+          setMentionUsers([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setMentionLoading(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [mentionTarget, mentionQuery]);
+
+  const handleMentionInput = (event, target) => {
+    const value = event.target.value;
+    const cursor = event.target.selectionStart ?? value.length;
+
+    mentionCursorRef.current[target] = cursor;
+
+    if (target === "comment") {
+      setCommentDraft(value);
+    } else {
+      setReplyDraft(value);
+    }
+
+    const beforeCursor = value.slice(0, cursor);
+    const match = beforeCursor.match(
+      /(?:^|\s)@([a-zA-Z0-9_.-]{1,30})$/
+    );
+
+    if (match) {
+      setMentionTarget(target);
+      setMentionQuery(match[1]);
+    } else {
+      setMentionTarget(null);
+      setMentionQuery("");
+      setMentionUsers([]);
+    }
+  };
+
+  const insertMention = (username) => {
+    const target = mentionTarget;
+
+    if (!target || !username) return;
+
+    const value = target === "comment" ? commentDraft : replyDraft;
+    const cursor = Math.min(
+      mentionCursorRef.current[target],
+      value.length
+    );
+
+    const beforeCursor = value.slice(0, cursor);
+    const mentionStart = beforeCursor.lastIndexOf("@");
+
+    if (mentionStart < 0) return;
+
+    const nextValue =
+      value.slice(0, mentionStart) +
+      `@${username} ` +
+      value.slice(cursor);
+
+    const nextCursor = mentionStart + username.length + 2;
+
+    if (target === "comment") {
+      setCommentDraft(nextValue);
+    } else {
+      setReplyDraft(nextValue);
+    }
+
+    setMentionTarget(null);
+    setMentionQuery("");
+    setMentionUsers([]);
+
+    mentionCursorRef.current[target] = nextCursor;
+
+    setTimeout(() => {
+      const input = target === "comment"
+        ? commentInputRef.current
+        : replyInputRef.current;
+
+      if (input) {
+        input.focus();
+        input.setSelectionRange(nextCursor, nextCursor);
+      }
+    }, 0);
+  };
+
+  const renderMentionSuggestions = (target) => {
+    if (mentionTarget !== target) return null;
+
+    if (mentionLoading) {
+      return (
+        <div className="absolute left-0 right-0 top-full z-50 mt-1 rounded-lg border border-white/10 bg-[#202020] p-3 text-sm text-slate-400 shadow-xl">
+          Searching users...
+        </div>
+      );
+    }
+
+    if (mentionUsers.length === 0) return null;
+
+    return (
+      <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-52 overflow-y-auto rounded-lg border border-white/10 bg-[#202020] p-1 shadow-xl">
+        {mentionUsers.map((user) => (
+          <button
+            key={user.id}
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => insertMention(user.username)}
+            className="flex w-full items-center rounded-md px-3 py-2 text-left text-sm text-white hover:bg-white/10"
+          >
+            <span className="mr-2 flex h-7 w-7 items-center justify-center rounded-full bg-red-600/20 font-semibold text-red-400">
+              {user.username.charAt(0).toUpperCase()}
+            </span>
+            <span>@{user.username}</span>
+          </button>
+        ))}
+      </div>
+    );
+  };
 
   // Post comment or reply
   const handleCommentSubmit = async (parentId = null) => {
@@ -463,6 +565,73 @@ function VideoPlayer() {
     }
   };
 
+
+  // Video-level reactions
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadVideoReactions = async () => {
+      setVideoUserReaction(null);
+      setVideoReactionError("");
+
+      try {
+        const response = await api.get(`/videos/${id}/reactions`);
+        if (cancelled) return;
+
+        setVideoReactionCounts({
+          likes: response.data.likes,
+          dislikes: response.data.dislikes
+        });
+
+        if (localStorage.getItem("token")) {
+          const mine = await api.get(`/videos/${id}/reactions/me`);
+          if (!cancelled) {
+            setVideoUserReaction(mine.data.user_reaction);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setVideoReactionError(
+            err.response?.data?.message || "Unable to load video reactions."
+          );
+        }
+      }
+    };
+
+    loadVideoReactions();
+    return () => { cancelled = true; };
+  }, [id]);
+
+  const handleVideoReaction = async (reaction) => {
+    if (!localStorage.getItem("token")) {
+      setVideoReactionError("Please log in to like or dislike this video.");
+      return;
+    }
+
+    if (videoReactionLoading) return;
+
+    try {
+      setVideoReactionLoading(true);
+      setVideoReactionError("");
+
+      const response = await api.post(`/videos/${id}/reactions`, {
+        reaction
+      });
+
+      setVideoReactionCounts({
+        likes: response.data.likes,
+        dislikes: response.data.dislikes
+      });
+      setVideoUserReaction(response.data.user_reaction);
+    } catch (err) {
+      setVideoReactionError(
+        err.response?.data?.message || "Unable to update video reaction."
+      );
+    } finally {
+      setVideoReactionLoading(false);
+    }
+  };
+
   // Like or dislike
   const handleReaction = async (commentId, reaction) => {
     const token = localStorage.getItem("token");
@@ -522,6 +691,11 @@ function VideoPlayer() {
   const handleEditStart = (comment) => {
     if (!comment || Number(comment.user_id) !== currentUserId) {
       setCommentError("You can only edit your own comments.");
+      return;
+    }
+
+    if (!canEditComment(comment)) {
+      setCommentError("Comments can only be edited within 15 minutes of posting.");
       return;
     }
 
@@ -732,7 +906,7 @@ function VideoPlayer() {
 
       localStorage.removeItem(oldProgressKey);
     }
-  }, [id]);
+  }, [oldProgressKey, progressKey]);
 
   // Fetch video, stream ticket and progress
   useEffect(() => {
@@ -743,6 +917,7 @@ function VideoPlayer() {
       setError("");
       setVideo(null);
       setStreamUrl("");
+      setEmbedUrl("");
       setAccessInfo(null);
       setRecommendedVideos([]);
       setSavedPosition(0);
@@ -766,7 +941,9 @@ function VideoPlayer() {
 
         if (cancelled) return;
 
-        setVideo(response.data.video);
+        const loadedVideo = response.data.video;
+        const youtubeEmbedUrl = getYouTubeEmbedUrl(loadedVideo.video_url);
+        setVideo(loadedVideo);
 
         // Recommendations
         try {
@@ -784,9 +961,21 @@ function VideoPlayer() {
               ? videosResponse.data.videos
               : [];
 
-          setRecommendedVideos(
-            allVideos.filter((item) => String(item.id) !== String(id))
+          const otherVideos = allVideos.filter(
+            (item) => String(item.id) !== String(id)
           );
+
+          // Prioritize videos from the same category, then show other categories.
+          otherVideos.sort((a, b) => {
+            const aSameCategory =
+              String(a.category_id) === String(loadedVideo.category_id);
+            const bSameCategory =
+              String(b.category_id) === String(loadedVideo.category_id);
+
+            return Number(bSameCategory) - Number(aSameCategory);
+          });
+
+          setRecommendedVideos(otherVideos);
         } catch (recommendationError) {
           console.error(
             "Recommended videos error:",
@@ -817,9 +1006,15 @@ function VideoPlayer() {
         const protectedStreamUrl =
           `${api.defaults.baseURL}/videos/${id}/stream?token=${encodeURIComponent(streamToken)}`;
 
-        setStreamUrl(protectedStreamUrl);
+        if (youtubeEmbedUrl) {
+          setEmbedUrl(youtubeEmbedUrl);
+          setSavedPosition(0);
+        } else {
+          setStreamUrl(protectedStreamUrl);
+        }
 
-        // Watch progress
+        // Watch progress is supported for locally hosted videos only.
+        if (!youtubeEmbedUrl) {
         try {
           const progressResponse = await api.get(
             `/videos/${id}/progress`,
@@ -853,6 +1048,7 @@ function VideoPlayer() {
             Number(localStorage.getItem(progressKey)) || 0
           );
         }
+        }
       } catch (err) {
         console.error("Video loading error:", err);
 
@@ -882,7 +1078,7 @@ function VideoPlayer() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, progressKey]);
 
   // Resume playback
   useEffect(() => {
@@ -947,15 +1143,6 @@ function VideoPlayer() {
     } finally {
       savingRef.current = false;
     }
-  };
-
-  const handleTimeUpdate = () => saveProgress(false);
-  const handlePause = () => saveProgress(true);
-
-  const handleVideoEnded = async () => {
-    await saveProgress(true);
-    localStorage.removeItem(progressKey);
-    setResumeMessage("You completed this video!");
   };
 
   const handlePlaybackSpeed = (e) => {
@@ -1062,7 +1249,7 @@ function VideoPlayer() {
     );
   }
 
-  if (!video || !streamUrl) return null;
+  if (!video || (!streamUrl && !embedUrl)) return null;
 
   // Sort top-level comments
   const sortedComments = comments
@@ -1092,7 +1279,7 @@ function VideoPlayer() {
     });
 
   return (
-    <div className="min-h-screen bg-[#0f0f0f] text-white">
+    <div className="watch-page min-h-screen bg-[#0f0f0f] text-white">
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0f0f0f]/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1500px] items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
@@ -1112,153 +1299,62 @@ function VideoPlayer() {
           </Link>
 
           <div className="relative flex items-center gap-2">
-            {/* Notification bell */}
-            {localStorage.getItem("token") && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !notificationsOpen;
-                  setNotificationsOpen(next);
-                  if (next) loadNotifications();
-                }}
-                className="relative rounded-lg border border-white/10 px-3 py-2 text-xl hover:bg-white/10"
-                aria-label="Notifications"
-              >
-                🔔
-
-                {unreadCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-bold text-white">
-                    {unreadCount > 99 ? "99+" : unreadCount}
-                  </span>
-                )}
-              </button>
-            )}
-
             <Link
               to="/watch-history"
               className="rounded-lg border border-white/10 px-3 py-2 text-sm text-slate-300 hover:border-red-500 hover:text-white"
             >
               Watch History
             </Link>
-
-            {/* Notification dropdown */}
-            {notificationsOpen && (
-              <div className="absolute right-0 top-14 z-50 w-[min(92vw,380px)] overflow-hidden rounded-xl border border-white/10 bg-[#202020] shadow-2xl">
-                <div className="flex items-center justify-between border-b border-white/10 p-4">
-                  <div>
-                    <h3 className="font-bold">Notifications</h3>
-                    <p className="text-xs text-slate-400">
-                      {unreadCount} unread
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleMarkAllNotificationsRead}
-                    disabled={unreadCount === 0}
-                    className="text-xs font-semibold text-blue-400 hover:text-blue-300 disabled:opacity-40"
-                  >
-                    Mark all read
-                  </button>
-                </div>
-
-                {notificationError && (
-                  <p className="p-3 text-sm text-red-400">
-                    {notificationError}
-                  </p>
-                )}
-
-                <div className="max-h-[420px] overflow-y-auto">
-                  {notificationsLoading ? (
-                    <p className="p-5 text-center text-sm text-slate-400">
-                      Loading notifications...
-                    </p>
-                  ) : notifications.length === 0 ? (
-                    <p className="p-6 text-center text-sm text-slate-400">
-                      You have no notifications yet.
-                    </p>
-                  ) : (
-                    notifications.map((notification) => (
-                      <div
-                        key={notification.id}
-                        className={`border-b border-white/5 p-4 ${
-                          Number(notification.is_read) === 0
-                            ? "bg-red-500/5"
-                            : ""
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="font-semibold text-white">
-                              {notification.title}
-                            </p>
-
-                            <p className="mt-1 break-words text-sm text-slate-300">
-                              {notification.message}
-                            </p>
-
-                            <p className="mt-2 text-xs text-slate-500">
-                              {new Date(notification.created_at).toLocaleString()}
-                            </p>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteNotification(notification.id)}
-                            className="text-sm text-red-400 hover:text-red-300"
-                            aria-label="Delete notification"
-                          >
-                            ✕
-                          </button>
-                        </div>
-
-                        {Number(notification.is_read) === 0 && (
-                          <button
-                            type="button"
-                            onClick={() => handleMarkNotificationRead(notification.id)}
-                            className="mt-3 text-xs font-semibold text-blue-400 hover:text-blue-300"
-                          >
-                            Mark as read
-                          </button>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+      <main className="watch-layout mx-auto max-w-[1700px] px-4 py-6 sm:px-6 lg:px-8">
+        <div className="watch-content-grid grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
           <section className="min-w-0">
             {/* Video player */}
-            <div className="overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
-              <video
-                ref={videoRef}
-                key={video.id}
-                src={streamUrl}
-                poster={video.thumbnail_url || undefined}
-                controls
-                playsInline
-                preload="metadata"
-                onLoadedMetadata={() => setMetadataLoaded(true)}
-                onTimeUpdate={() => saveProgress(false)}
-                onPause={() => saveProgress(true)}
-                onEnded={async () => {
-                  await saveProgress(true);
-                  localStorage.removeItem(progressKey);
-                  setResumeMessage("You completed this video!");
-                }}
-                className="aspect-video max-h-[760px] w-full bg-black"
-              >
-                Your browser does not support video playback.
-              </video>
+            <div className="watch-player-frame overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl">
+              {embedUrl ? (
+                <iframe
+                  key={video.id}
+                  src={embedUrl}
+                  title={video.title || "YouTube video"}
+                  className="aspect-video max-h-[760px] w-full bg-black"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  allowFullScreen
+                />
+              ) : (
+                <video
+                  ref={videoRef}
+                  key={video.id}
+                  src={streamUrl}
+                  poster={video.thumbnail_url || undefined}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  onLoadedMetadata={() => setMetadataLoaded(true)}
+                  onTimeUpdate={() => saveProgress(false)}
+                  onPause={() => saveProgress(true)}
+                  onEnded={async () => {
+                    await saveProgress(true);
+                    localStorage.removeItem(progressKey);
+                    setResumeMessage("You completed this video!");
+                  }}
+                  className="aspect-video max-h-[760px] w-full bg-black"
+                >
+                  Your browser does not support video playback.
+                </video>
+              )}
             </div>
 
-            {(resumeMessage || saveMessage) && (
+            {embedUrl && (
+              <p className="mt-3 rounded-lg border border-white/10 bg-[#181818] px-4 py-3 text-sm text-slate-400">
+                This video is hosted on YouTube. Watch progress, resume and YourTube downloads are unavailable for embedded videos.
+              </p>
+            )}
+
+            {(resumeMessage || saveMessage) && !embedUrl && (
               <div className="mt-4 flex flex-wrap gap-3">
                 {resumeMessage && (
                   <p className="rounded-lg border border-green-500/20 bg-green-500/10 px-4 py-2 text-sm text-green-400">
@@ -1295,6 +1391,76 @@ function VideoPlayer() {
                 <span className="text-slate-600">•</span>
                 <span>YourTube Video</span>
               </div>
+
+              {video.channel_id && (
+                <Link
+                  to={`/channels/${video.channel_id}`}
+                  className="mt-5 inline-flex items-center gap-3 rounded-xl border border-white/10 bg-[#181818] px-4 py-3 transition hover:border-red-500/50"
+                >
+                  {video.uploader_picture ? (
+                    <img
+                      src={
+                        video.uploader_picture.startsWith("/uploads/")
+                          ? `http://localhost:5001${video.uploader_picture}`
+                          : video.uploader_picture
+                      }
+                      alt=""
+                      className="h-11 w-11 rounded-full object-cover" decoding="async" loading="lazy" />
+                  ) : (
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-red-600/20 text-lg font-bold text-red-400">
+                      {(video.uploader_name || "C").charAt(0).toUpperCase()}
+                    </span>
+                  )}
+
+                  <span>
+                    <span className="block text-xs text-slate-400">
+                      Video creator
+                    </span>
+                    <span className="block font-semibold text-white">
+                      {video.uploader_name || "Creator"}
+                    </span>
+                    <span className="text-xs text-red-400">
+                      View channel →
+                    </span>
+                  </span>
+                </Link>
+              )}
+
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleVideoReaction("like")}
+                  disabled={videoReactionLoading}
+                  aria-pressed={videoUserReaction === "like"}
+                  className={`rounded-full px-5 py-3 text-sm font-semibold transition ${
+                    videoUserReaction === "like"
+                      ? "bg-green-500/20 text-green-400"
+                      : "bg-white/10 text-slate-200 hover:bg-white/15"
+                  } disabled:opacity-50`}
+                >
+                  👍 Like {videoReactionCounts.likes}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleVideoReaction("dislike")}
+                  disabled={videoReactionLoading}
+                  aria-pressed={videoUserReaction === "dislike"}
+                  className={`rounded-full px-5 py-3 text-sm font-semibold transition ${
+                    videoUserReaction === "dislike"
+                      ? "bg-red-500/20 text-red-400"
+                      : "bg-white/10 text-slate-200 hover:bg-white/15"
+                  } disabled:opacity-50`}
+                >
+                  👎 Dislike {videoReactionCounts.dislikes}
+                </button>
+              </div>
+
+              {videoReactionError && (
+                <p className="mt-3 text-sm text-red-400">
+                  {videoReactionError}
+                </p>
+              )}
             </div>
 
             {/* Description */}
@@ -1327,14 +1493,24 @@ function VideoPlayer() {
 
               {/* New comment */}
               <div className="mt-5">
-                <textarea
-                  value={commentDraft}
-                  onChange={(e) => setCommentDraft(e.target.value)}
-                  placeholder="Write a comment..."
-                  maxLength={5000}
-                  rows={3}
-                  className="w-full resize-y rounded-lg border border-white/10 bg-[#252525] p-4 text-sm text-white outline-none focus:border-red-500"
-                />
+                <div className="relative">
+                  <textarea
+                    ref={commentInputRef}
+                    value={commentDraft}
+                    onChange={(e) => handleMentionInput(e, "comment")}
+                    onClick={(e) => {
+                      mentionCursorRef.current.comment = e.target.selectionStart;
+                    }}
+                    onKeyUp={(e) => {
+                      mentionCursorRef.current.comment = e.target.selectionStart;
+                    }}
+                    placeholder="Write a comment... Type @ to mention someone"
+                    maxLength={5000}
+                    rows={3}
+                    className="w-full resize-y rounded-lg border border-white/10 bg-[#252525] p-4 text-sm text-white outline-none focus:border-red-500"
+                  />
+                  {renderMentionSuggestions("comment")}
+                </div>
 
                 <div className="mt-3 flex justify-end">
                   <button
@@ -1537,8 +1713,7 @@ function VideoPlayer() {
                           <img
                             src={comment.profile_picture}
                             alt={comment.username || "User"}
-                            className="h-10 w-10 shrink-0 rounded-full object-cover"
-                          />
+                            className="h-10 w-10 shrink-0 rounded-full object-cover" decoding="async" loading="lazy" />
                         ) : (
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-600 font-bold">
                             {comment.username?.charAt(0).toUpperCase() || "U"}
@@ -1650,7 +1825,7 @@ function VideoPlayer() {
                               History
                             </button>
 
-                            {Number(comment.user_id) === currentUserId && (
+                            {Number(comment.user_id) === currentUserId && canEditComment(comment) && (
                               <>
                                 <button
                                   type="button"
@@ -1686,14 +1861,24 @@ function VideoPlayer() {
                           {/* Reply input */}
                           {replyTo === comment.id && (
                             <div className="mt-4">
-                              <textarea
-                                value={replyDraft}
-                                onChange={(e) => setReplyDraft(e.target.value)}
-                                placeholder="Write a reply..."
-                                rows={2}
-                                maxLength={5000}
-                                className="w-full rounded-lg border border-white/10 bg-[#252525] p-3 text-sm text-white outline-none focus:border-red-500"
-                              />
+                              <div className="relative">
+                                <textarea
+                                  ref={replyInputRef}
+                                  value={replyDraft}
+                                  onChange={(e) => handleMentionInput(e, "reply")}
+                                  onClick={(e) => {
+                                    mentionCursorRef.current.reply = e.target.selectionStart;
+                                  }}
+                                  onKeyUp={(e) => {
+                                    mentionCursorRef.current.reply = e.target.selectionStart;
+                                  }}
+                                  placeholder="Write a reply... Type @ to mention someone"
+                                  rows={2}
+                                  maxLength={5000}
+                                  className="w-full rounded-lg border border-white/10 bg-[#252525] p-3 text-sm text-white outline-none focus:border-red-500"
+                                />
+                                {renderMentionSuggestions("reply")}
+                              </div>
 
                               <div className="mt-2 flex gap-2">
                                 <button
@@ -1735,8 +1920,7 @@ function VideoPlayer() {
                               <img
                                 src={reply.profile_picture}
                                 alt={reply.username || "User"}
-                                className="h-8 w-8 shrink-0 rounded-full object-cover"
-                              />
+                                className="h-8 w-8 shrink-0 rounded-full object-cover" decoding="async" loading="lazy" />
                             ) : (
                               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-700 text-sm font-bold">
                                 {reply.username?.charAt(0).toUpperCase() || "U"}
@@ -1810,7 +1994,7 @@ function VideoPlayer() {
                                   History
                                 </button>
 
-                                {Number(reply.user_id) === currentUserId && (
+                                {Number(reply.user_id) === currentUserId && canEditComment(reply) && (
                                   <>
                                     <button
                                       type="button"
@@ -1851,86 +2035,86 @@ function VideoPlayer() {
               </div>
             </section>
 
-            {/* Recommended videos */}
-            <div className="mt-8">
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-xl font-bold">Recommended Videos</h2>
-                  <p className="mt-1 text-sm text-slate-400">
-                    Discover more videos on YourTube
-                  </p>
-                </div>
-
-                <Link
-                  to="/videos"
-                  className="text-sm font-semibold text-red-400 hover:text-red-300"
-                >
-                  View All →
-                </Link>
-              </div>
-
-              {recommendedVideos.length === 0 ? (
-                <div className="rounded-xl border border-white/10 bg-[#181818] p-6 text-center">
-                  <div className="mb-2 text-3xl">🎬</div>
-                  <p className="text-sm text-slate-400">
-                    No other videos available right now.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  {recommendedVideos.map((item) => (
-                    <Link
-                      key={item.id}
-                      to={`/videos/${item.id}`}
-                      className="group overflow-hidden rounded-xl border border-white/10 bg-[#181818] transition hover:border-red-500/60 hover:bg-[#222222]"
-                    >
-                      <div className="relative aspect-video overflow-hidden bg-slate-800">
-                        {item.thumbnail_url ? (
-                          <img
-                            src={item.thumbnail_url}
-                            alt={item.title || "Video thumbnail"}
-                            loading="lazy"
-                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                          />
-                        ) : (
-                          <div className="flex h-full items-center justify-center text-4xl text-slate-500">
-                            ▶
-                          </div>
-                        )}
-
-                        <span className="absolute bottom-2 right-2 rounded bg-black/80 px-2 py-1 text-xs text-white">
-                          {formatDuration(item.duration_seconds)}
-                        </span>
-                      </div>
-
-                      <div className="p-4">
-                        <h3 className="line-clamp-2 font-semibold text-white group-hover:text-red-400">
-                          {item.title || "Untitled video"}
-                        </h3>
-
-                        <p className="mt-2 line-clamp-2 text-sm leading-5 text-slate-400">
-                          {item.description || "Watch this video on YourTube."}
-                        </p>
-
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <span className="rounded-full bg-red-500/15 px-2 py-1 text-xs text-red-400">
-                            {item.category_name || "Video"}
-                          </span>
-
-                          <span className="rounded-full bg-white/10 px-2 py-1 text-xs text-slate-300">
-                            {item.access_level || "Free"}
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
           </section>
 
           {/* Sidebar */}
-          <aside className="space-y-5">
+          <aside className="watch-right-rail space-y-5">
+                        {/* Recommended videos */}
+                        <div className="watch-recommendations">
+                          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <h2 className="text-lg font-bold">Up next</h2>
+                              <p className="mt-1 text-sm text-slate-400">
+                                Recommended for you
+                              </p>
+                            </div>
+
+                            <Link
+                              to="/videos"
+                              className="text-sm font-semibold text-red-400 hover:text-red-300"
+                            >
+                              View All →
+                            </Link>
+                          </div>
+
+                          {recommendedVideos.length === 0 ? (
+                            <div className="rounded-xl border border-white/10 bg-[#181818] p-6 text-center">
+                              <div className="mb-2 text-3xl">🎬</div>
+                              <p className="text-sm text-slate-400">
+                                No other videos available right now.
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 gap-3">
+                              {recommendedVideos.map((item) => (
+                                <Link
+                                  key={item.id}
+                                  to={`/videos/${item.id}`}
+                                  className="watch-recommendation-card group overflow-hidden rounded-xl border border-white/10 bg-[#181818] transition hover:border-red-500/60 hover:bg-[#222222]"
+                                >
+                                  <div className="relative aspect-video overflow-hidden bg-slate-800">
+                                    {item.thumbnail_url ? (
+                                      <img
+                                        src={item.thumbnail_url}
+                                        alt={item.title || "Video thumbnail"}
+                                        loading="lazy"
+                                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105" decoding="async" />
+                                    ) : (
+                                      <div className="flex h-full items-center justify-center text-4xl text-slate-500">
+                                        ▶
+                                      </div>
+                                    )}
+
+                                    <span className="absolute bottom-2 right-2 rounded bg-black/80 px-2 py-1 text-xs text-white">
+                                      {formatDuration(item.duration_seconds)}
+                                    </span>
+                                  </div>
+
+                                  <div className="p-3">
+                                    <h3 className="line-clamp-2 font-semibold text-white group-hover:text-red-400">
+                                      {item.title || "Untitled video"}
+                                    </h3>
+
+                                    <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-400">
+                                      {item.description || "Watch this video on YourTube."}
+                                    </p>
+
+                                    <div className="mt-2 flex flex-wrap gap-2">
+                                      <span className="rounded-full bg-red-500/15 px-2 py-1 text-xs text-red-400">
+                                        {item.category_name || "Video"}
+                                      </span>
+
+                                      <span className="rounded-full bg-white/10 px-2 py-1 text-xs text-slate-300">
+                                        {item.access_level || "Free"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </Link>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
             <div className="rounded-xl border border-white/10 bg-[#181818] p-5">
               <div className="mb-4 flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/15 text-xl text-red-400">

@@ -16,6 +16,13 @@ const {
 
 const db = require("../config/db");
 
+const {
+  getVideoReactions,
+  getMyVideoReaction,
+  setVideoReaction
+} = require("../controllers/videoReactionController");
+
+
 // Watch history controllers
 const {
   saveWatchProgress,
@@ -73,6 +80,12 @@ router.get("/categories", async (req, res) => {
     });
   }
 });
+
+
+// Video reactions
+router.get("/:id/reactions", getVideoReactions);
+router.get("/:id/reactions/me", verifyToken, getMyVideoReaction);
+router.post("/:id/reactions", verifyToken, setVideoReaction);
 
 // Get one published video
 router.get("/:id", getPublishedVideoById);

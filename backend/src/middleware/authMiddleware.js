@@ -18,7 +18,7 @@ const verifyToken = async (req, res, next) => {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
     const [users] = await db.execute(
-      `SELECT id, username, email, role, status
+      `SELECT id, username, email, role, status, token_version
        FROM users
        WHERE id = ?`,
       [decoded.id]
@@ -32,6 +32,13 @@ const verifyToken = async (req, res, next) => {
     }
 
     const user = users[0];
+
+    if ((decoded.tokenVersion ?? 0) !== user.token_version) {
+      return res.status(401).json({
+        success: false,
+        message: "Your session has expired. Please log in again."
+      });
+    }
 
     if (user.status === "blocked") {
       return res.status(403).json({
@@ -51,7 +58,8 @@ const verifyToken = async (req, res, next) => {
       id: user.id,
       username: user.username,
       email: user.email,
-      role: user.role
+      role: user.role,
+      tokenVersion: user.token_version
     };
 
     next();

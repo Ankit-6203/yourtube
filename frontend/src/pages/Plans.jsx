@@ -190,14 +190,15 @@ function Plans() {
     }
   };
 
-  if (loading) return <p>Loading plans...</p>;
+  if (loading) return <div className="plans-page plans-state"><p>Loading membership plans...</p></div>;
 
   if (error && plans.length === 0) {
-    return <p>{error}</p>;
+    return <div className="plans-page plans-state"><p role="alert">{error}</p></div>;
   }
 
   return (
     <div className="plans-page">
+      <span className="plans-eyebrow">YOUR MEMBERSHIP</span>
       <h1>Choose YourTube Plan</h1>
 
       <p>Choose a plan that fits your viewing experience.</p>
@@ -220,7 +221,7 @@ function Plans() {
           const isProcessing = processingPlanId === plan.id;
 
           return (
-            <div className="plan-card" key={plan.id}>
+            <div className={`plan-card ${isFree ? "plan-card-free" : "plan-card-premium"}`} key={plan.id}>
               <h2>{plan.name}</h2>
 
               <h3>

@@ -11,6 +11,7 @@ exports.getNotifications = async (req, res) => {
         id,
         title,
         message,
+        notification_type,
         is_read,
         created_at
        FROM notifications

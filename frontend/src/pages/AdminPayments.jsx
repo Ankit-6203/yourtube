@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -24,15 +24,7 @@ function AdminPayments() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchPayments();
-    }, 350);
-
-    return () => clearTimeout(timer);
-  }, [search, status, page]);
-
-  const fetchPayments = async () => {
+  const fetchPayments = useCallback(async () => {
     setLoading(true);
     setError("");
 
@@ -59,7 +51,15 @@ function AdminPayments() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [search, status, page]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchPayments();
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [fetchPayments]);
 
   const statusConfig = {
     success: {
@@ -101,7 +101,7 @@ function AdminPayments() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 p-5 md:p-10">
+    <div className="admin-payments min-h-screen bg-slate-100 dark:bg-slate-950 p-5 md:p-10">
       <div className="max-w-7xl mx-auto">
 
         <Link
@@ -214,7 +214,7 @@ function AdminPayments() {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="payment-table-scroll overflow-x-auto">
               <table className="w-full text-left min-w-[1150px]">
                 <thead className="bg-slate-50 dark:bg-slate-800">
                   <tr className="text-sm text-slate-600 dark:text-slate-200">
@@ -232,6 +232,15 @@ function AdminPayments() {
                   {payments.map((payment) => {
                     const badge =
                       statusConfig[payment.status] || statusConfig.created;
+
+                    const displayBadge =
+                      payment.status === "success" && Number(payment.refunded_amount) > 0
+                        ? {
+                            label: "Partially Refunded",
+                            color: "bg-orange-100 text-orange-700",
+                            icon: <RotateCcw size={15} />
+                          }
+                        : badge;
 
                     return (
                       <tr
@@ -256,6 +265,11 @@ function AdminPayments() {
 
                         <td className="p-4 font-semibold">
                           {formatAmount(payment.amount, payment.currency)}
+                          {Number(payment.refunded_amount) > 0 && (
+                            <p className="mt-1 text-xs font-medium text-orange-600">
+                              Refunded: {formatAmount(payment.refunded_amount, payment.currency)}
+                            </p>
+                          )}
                         </td>
 
                         <td className="p-4 text-sm">
@@ -272,8 +286,8 @@ function AdminPayments() {
 
                         <td className="p-4">
                           <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${badge.color}`}>
-                            {badge.icon}
-                            {badge.label}
+                            {displayBadge.icon}
+                            {displayBadge.label}
                           </span>
                         </td>
                       </tr>

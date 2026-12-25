@@ -85,10 +85,11 @@ function Profile() {
   if (loading) return <p className="p-8">Loading profile...</p>;
 
   return (
-    <div className="min-h-screen bg-slate-100 p-6 md:p-10">
-      <div className="max-w-2xl mx-auto bg-white p-8 rounded-2xl shadow">
+    <div className="profile-page min-h-screen bg-slate-100 p-6 md:p-10">
+      <div className="profile-card max-w-2xl mx-auto p-8 rounded-2xl">
 
-        <h1 className="text-3xl font-bold text-blue-600">
+        <span className="profile-eyebrow">YOUR ACCOUNT</span>
+        <h1 className="text-3xl font-bold">
           My Profile
         </h1>
 
@@ -100,8 +101,8 @@ function Profile() {
           <img
             src={form.profile_picture}
             alt="Profile"
-            className="w-24 h-24 rounded-full object-cover mt-6"
-          />
+            referrerPolicy="no-referrer"
+            className="w-24 h-24 rounded-full object-cover mt-6" decoding="async" loading="lazy" />
         )}
 
         <form onSubmit={handleSubmit} className="mt-8 space-y-5">
@@ -113,7 +114,9 @@ function Profile() {
               value={form.username || ""}
               onChange={handleChange}
               required
-              className="w-full border rounded-lg p-3"
+              minLength={2}
+              maxLength={100}
+              className="profile-input w-full border rounded-lg p-3"
             />
           </div>
 
@@ -122,7 +125,7 @@ function Profile() {
             <input
               value={form.email || ""}
               disabled
-              className="w-full border rounded-lg p-3 bg-slate-100"
+              className="profile-input w-full border rounded-lg p-3"
             />
           </div>
 
@@ -133,7 +136,8 @@ function Profile() {
               value={form.location || ""}
               onChange={handleChange}
               placeholder="Enter your city"
-              className="w-full border rounded-lg p-3"
+              maxLength={150}
+              className="profile-input w-full border rounded-lg p-3"
             />
           </div>
 
@@ -146,7 +150,7 @@ function Profile() {
               name="preferred_language"
               value={form.preferred_language || "English"}
               onChange={handleChange}
-              className="w-full border rounded-lg p-3"
+              className="profile-input w-full border rounded-lg p-3"
             >
               <option value="English">English</option>
               <option value="Hindi">Hindi</option>
@@ -167,7 +171,10 @@ function Profile() {
               value={form.profile_picture || ""}
               onChange={handleChange}
               placeholder="https://example.com/photo.jpg"
-              className="w-full border rounded-lg p-3"
+              maxLength={500}
+              pattern="https://.*"
+              title="Enter a valid HTTPS image URL."
+              className="profile-input w-full border rounded-lg p-3"
             />
           </div>
 

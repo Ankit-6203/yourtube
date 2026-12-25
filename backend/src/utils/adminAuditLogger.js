@@ -8,12 +8,15 @@ const logAdminAction = async (connection, req, {
 }) => {
   const adminId = req.user?.id || null;
 
-  const ipAddress =
-    req.ip ||
-    req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
-    null;
+  // req.ip respects Express proxy configuration.
+  // Never trust a client-supplied forwarded IP header directly.
+  const ipAddress = req.ip || req.socket?.remoteAddress || null;
 
-  const userAgent = req.headers["user-agent"] || null;
+  const rawUserAgent = req.headers["user-agent"];
+  const userAgent =
+    typeof rawUserAgent === "string"
+      ? rawUserAgent.slice(0, 500)
+      : null;
 
   const query = `
     INSERT INTO admin_audit_logs

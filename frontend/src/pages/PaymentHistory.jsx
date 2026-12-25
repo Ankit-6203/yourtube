@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -24,15 +24,7 @@ function PaymentHistory() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchPayments();
-    }, 350);
-
-    return () => clearTimeout(timer);
-  }, [search, status, page]);
-
-  const fetchPayments = async () => {
+  const fetchPayments = useCallback(async () => {
     setLoading(true);
     setError("");
 
@@ -59,9 +51,25 @@ function PaymentHistory() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [search, status, page]);
 
-  const getStatus = (value) => {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchPayments();
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [fetchPayments]);
+
+  const getStatus = (value, refundedAmount = 0) => {
+    if (value === "success" && Number(refundedAmount) > 0) {
+      return {
+        label: "Partially Refunded",
+        color: "bg-orange-100 text-orange-700",
+        icon: <RotateCcw size={15} />
+      };
+    }
+
     const config = {
       success: {
         label: "Successful",
@@ -105,7 +113,7 @@ function PaymentHistory() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 p-5 md:p-10">
+    <div className="payment-history-page min-h-screen p-5 md:p-10">
       <div className="max-w-6xl mx-auto">
 
         <Link
@@ -116,7 +124,7 @@ function PaymentHistory() {
           Back to Dashboard
         </Link>
 
-        <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
+        <div className="payment-history-heading flex flex-wrap justify-between items-center gap-4 mb-8">
           <div>
             <h1 className="text-3xl font-bold text-slate-900 dark:text-white">
               My Payments
@@ -134,7 +142,7 @@ function PaymentHistory() {
           </Link>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm p-6 mb-6">
+        <div className="payment-summary-panel rounded-2xl p-6 mb-6">
           <div className="flex items-center gap-3">
             <CreditCard className="text-blue-600" size={30} />
             <div>
@@ -148,7 +156,7 @@ function PaymentHistory() {
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm p-5 mb-6">
+        <div className="payment-filter-panel rounded-2xl p-5 mb-6">
           <div className="grid md:grid-cols-2 gap-4">
 
             <div className="relative">
@@ -198,7 +206,7 @@ function PaymentHistory() {
           </div>
         )}
 
-        <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm overflow-hidden">
+        <div className="payment-table-panel rounded-2xl overflow-hidden">
 
           {loading ? (
             <div className="p-12 text-center text-slate-500">
@@ -222,7 +230,7 @@ function PaymentHistory() {
               </Link>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="payment-table-scroll overflow-x-auto">
               <table className="w-full text-left min-w-[850px]">
                 <thead className="bg-slate-50 dark:bg-slate-800">
                   <tr className="text-sm text-slate-600 dark:text-slate-200">
@@ -237,7 +245,7 @@ function PaymentHistory() {
 
                 <tbody>
                   {payments.map((payment) => {
-                    const badge = getStatus(payment.status);
+                    const badge = getStatus(payment.status, payment.refunded_amount);
 
                     return (
                       <tr
@@ -250,6 +258,11 @@ function PaymentHistory() {
 
                         <td className="p-4 font-semibold">
                           {formatAmount(payment.amount, payment.currency)}
+                          {Number(payment.refunded_amount) > 0 && (
+                            <p className="mt-1 text-xs font-medium text-orange-600">
+                              Refunded: {formatAmount(payment.refunded_amount, payment.currency)}
+                            </p>
+                          )}
                         </td>
 
                         <td className="p-4 text-sm">

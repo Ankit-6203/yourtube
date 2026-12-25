@@ -94,23 +94,61 @@ const saveLoginHistory = async (req, userId, loginStatus) => {
 // ======================================
 const register = async (req, res) => {
   try {
-    const { username, email, password } = req.body;
+    const body = req.body;
 
-    if (!username || !email || !password) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid request body."
+      });
+    }
+
+    const { username, email, password } = body;
+
+    if (
+      typeof username !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Username, email and password must be text."
+      });
+    }
+
+    const normalizedUsername = username.trim();
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!normalizedUsername || !normalizedEmail || !password) {
       return res.status(400).json({
         success: false,
         message: "Username, email and password are required."
       });
     }
 
-    if (password.length < 8) {
+    if (normalizedUsername.length < 2 || normalizedUsername.length > 100) {
       return res.status(400).json({
         success: false,
-        message: "Password must be at least 8 characters long."
+        message: "Username must be between 2 and 100 characters."
       });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    if (
+      normalizedEmail.length > 150 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizedEmail)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address (maximum 150 characters)."
+      });
+    }
+
+    if (password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 8 characters and no more than 72 UTF-8 bytes."
+      });
+    }
 
     const [existingUsers] = await db.execute(
       "SELECT id FROM users WHERE email = ?",
@@ -130,15 +168,15 @@ const register = async (req, res) => {
       `INSERT INTO users
        (username, email, password_hash, status)
        VALUES (?, ?, ?, 'active')`,
-      [username.trim(), normalizedEmail, hashedPassword]
+      [normalizedUsername, normalizedEmail, hashedPassword]
     );
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
       message: "Registration successful!",
       user: {
         id: result.insertId,
-        username: username.trim(),
+        username: normalizedUsername,
         email: normalizedEmail,
         status: "active"
       }
@@ -154,7 +192,7 @@ const register = async (req, res) => {
       });
     }
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Registration failed. Please try again."
     });
@@ -166,16 +204,49 @@ const register = async (req, res) => {
 // ======================================
 const login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const body = req.body;
 
-    if (!email || !password) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid request body."
+      });
+    }
+
+    const { email, password } = body;
+
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res.status(400).json({
+        success: false,
+        message: "Email and password must be text."
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!normalizedEmail || !password) {
       return res.status(400).json({
         success: false,
         message: "Email and password are required."
       });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    if (
+      normalizedEmail.length > 150 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizedEmail)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address."
+      });
+    }
+
+    if (Buffer.byteLength(password, "utf8") > 72) {
+      return res.status(400).json({
+        success: false,
+        message: "Password exceeds the maximum supported length."
+      });
+    }
 
     const [users] = await db.execute(
       `SELECT
@@ -184,14 +255,13 @@ const login = async (req, res) => {
         email,
         password_hash,
         role,
-        status
+        status,
+        token_version
        FROM users
        WHERE email = ?`,
       [normalizedEmail]
     );
 
-    // Unknown email: no login_history row can be inserted
-    // because login_history.user_id is required.
     if (users.length === 0) {
       return res.status(401).json({
         success: false,
@@ -201,7 +271,6 @@ const login = async (req, res) => {
 
     const user = users[0];
 
-    // Verify password
     const isPasswordValid = await bcrypt.compare(
       password,
       user.password_hash
@@ -216,7 +285,6 @@ const login = async (req, res) => {
       });
     }
 
-    // Reject blocked users
     if (user.status === "blocked") {
       await saveLoginHistory(req, user.id, "failed");
 
@@ -226,7 +294,6 @@ const login = async (req, res) => {
       });
     }
 
-    // Reject deleted users
     if (user.status === "deleted") {
       await saveLoginHistory(req, user.id, "failed");
 
@@ -236,15 +303,23 @@ const login = async (req, res) => {
       });
     }
 
-    // Record successful login
+    if (!process.env.JWT_SECRET) {
+      console.error("JWT_SECRET is not configured.");
+
+      return res.status(500).json({
+        success: false,
+        message: "Authentication service is not configured."
+      });
+    }
+
     await saveLoginHistory(req, user.id, "success");
 
-    // Generate JWT token
     const token = jwt.sign(
       {
         id: user.id,
         email: user.email,
-        role: user.role
+        role: user.role,
+        tokenVersion: user.token_version
       },
       process.env.JWT_SECRET,
       {
@@ -252,7 +327,7 @@ const login = async (req, res) => {
       }
     );
 
-    res.json({
+    return res.json({
       success: true,
       message: "Login successful!",
       token,
@@ -268,7 +343,7 @@ const login = async (req, res) => {
   } catch (error) {
     console.error("Login error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Login failed. Please try again."
     });

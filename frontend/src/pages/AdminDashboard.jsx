@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
 
@@ -11,7 +11,7 @@ function AdminDashboard() {
 
   const navigate = useNavigate();
 
-  const loadStats = async () => {
+  const loadStats = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
@@ -36,11 +36,15 @@ function AdminDashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadStats();
-  }, []);
+    const timer = setTimeout(() => {
+      loadStats();
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [loadStats]);
 
   const cards = [
     {
@@ -199,7 +203,7 @@ function AdminDashboard() {
   };
 
   return (
-    <div style={styles.container}>
+    <div className="admin-dashboard" style={styles.container}>
       <div style={styles.header}>
         <div>
           <h1 style={styles.heading}>YourTube Admin Dashboard</h1>
@@ -589,9 +593,9 @@ function AdminDashboard() {
 const styles = {
   container: {
     minHeight: "100vh",
-    background: "#f3f4f6",
+    background: "#09090d",
     padding: "35px",
-    color: "#1f2937"
+    color: "#f5f5f7"
   },
   header: {
     display: "flex",
@@ -607,11 +611,11 @@ const styles = {
     margin: 0
   },
   subtitle: {
-    color: "#6b7280",
+    color: "#a1a1aa",
     marginTop: "8px"
   },
   refreshButton: {
-    background: "#2563eb",
+    background: "#ef233c",
     color: "white",
     border: "none",
     padding: "11px 18px",
@@ -624,7 +628,7 @@ const styles = {
     gap: "20px"
   },
   card: {
-    background: "white",
+    background: "#14141a",
     padding: "22px",
     borderRadius: "12px",
     boxShadow: "0 2px 8px rgba(0,0,0,0.06)"
@@ -642,12 +646,12 @@ const styles = {
     fontWeight: "bold"
   },
   cardTitle: {
-    color: "#6b7280",
+    color: "#a1a1aa",
     fontSize: "15px",
     marginTop: "18px"
   },
   section: {
-    background: "white",
+    background: "#14141a",
     padding: "25px",
     borderRadius: "12px",
     marginTop: "30px",
@@ -655,19 +659,19 @@ const styles = {
   },
   analyticsGrid: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
     gap: "20px",
     marginTop: "30px"
   },
   analyticsCard: {
-    background: "white",
+    background: "#14141a",
     padding: "25px",
     borderRadius: "12px",
     boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
     minWidth: 0
   },
   videoAnalyticsSection: {
-    background: "white",
+    background: "#14141a",
     padding: "25px",
     borderRadius: "12px",
     marginTop: "30px",
@@ -691,7 +695,7 @@ const styles = {
     display: "flex",
     flexDirection: "column",
     gap: "8px",
-    background: "#f9fafb",
+    background: "#202029",
     padding: "18px",
     borderRadius: "9px"
   },
@@ -702,7 +706,7 @@ const styles = {
     fontSize: "25px"
   },
   videoSummaryTitle: {
-    color: "#6b7280",
+    color: "#a1a1aa",
     fontSize: "13px"
   },
   videoTableWrapper: {
@@ -717,11 +721,11 @@ const styles = {
   },
   videoTableCell: {
     padding: "12px 10px",
-    borderBottom: "1px solid #e5e7eb",
+    borderBottom: "1px solid #30303a",
     whiteSpace: "nowrap"
   },
   analyticsSubtitle: {
-    color: "#6b7280",
+    color: "#a1a1aa",
     fontSize: "14px",
     marginBottom: "25px"
   },
@@ -736,11 +740,11 @@ const styles = {
     marginBottom: "7px"
   },
   activeLabel: {
-    color: "#16a34a"
+    color: "#4ade80"
   },
   barTrack: {
     height: "10px",
-    background: "#e5e7eb",
+    background: "#30303a",
     borderRadius: "10px",
     overflow: "hidden",
     marginBottom: "9px"
@@ -751,7 +755,7 @@ const styles = {
     transition: "width 0.3s ease"
   },
   emptyAnalytics: {
-    color: "#6b7280",
+    color: "#a1a1aa",
     padding: "15px 0"
   },
   managementActions: {
@@ -760,7 +764,7 @@ const styles = {
     gap: "10px"
   },
   manageButton: {
-    background: "#111827",
+    background: "#ef233c",
     color: "white",
     border: "none",
     padding: "12px 20px",
@@ -770,13 +774,13 @@ const styles = {
   },
   message: {
     padding: "20px",
-    background: "white",
+    background: "#14141a",
     borderRadius: "8px"
   },
   error: {
     padding: "20px",
-    background: "white",
-    color: "#dc2626",
+    background: "#14141a",
+    color: "#ff7b8b",
     borderRadius: "8px"
   }
 };
