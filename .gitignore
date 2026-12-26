@@ -30,3 +30,13 @@ backend/uploads/*
 # Editor
 .vscode/
 
+# Local backups and temporary debug files
+*.bak
+*.old
+*.backup*
+*-backup
+*-backup*
+*.before-*
+*.audit-backup
+*debug*.txt
+*.path-fix-*
